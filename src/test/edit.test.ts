@@ -6,7 +6,7 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { Edit, FormattingOptions, ModificationOptions, applyEdits, modify, parse } from '../main.js';
+import { applyEdits, Edit, FormattingOptions, ModificationOptions, modify, parse, ParseError } from '../main.js';
 
 suite('JSON - edits', () => {
 
@@ -166,10 +166,10 @@ suite('JSON - edits', () => {
 		edits = modify(content, ['a', 'x'], undefined, options);
 		assertEdit(content, edits, '{\n  "a": {\n  }\n}');
 
-		// comments after the comma are kept
+		// the comment beside it goes away too, before or after the comma
 		content = '{\n  "x": "y", // note\n}';
 		edits = modify(content, ['x'], undefined, options);
-		assertEdit(content, edits, '{ // note\n}');
+		assertEdit(content, edits, '{\n}');
 	});
 
 	test('remove first property keeps standalone comment before next property', () => {
@@ -188,6 +188,52 @@ suite('JSON - edits', () => {
 		const content = '{"a": 1 /* a,\ncontinued */, /* a\ncontinued */\n  // b\n  "b": 2}';
 		const edits = modify(content, ['a'], undefined, {});
 		assertEdit(content, edits, '{\n  // b\n  "b": 2}');
+	});
+
+	for (const eol of ['\n', '\r\n']) {
+		for (const formatted of [true, false]) {
+			const commentOptions: ModificationOptions = formatted ? { formattingOptions: { ...formattingOptions, eol } } : {};
+			const cases: [string, string[], unknown, string][] = [
+				['{\n  "a": 1 // keep\n}', ['b'], 2, '{\n  "a": 1, // keep\n  "b": 2\n}'],
+				['{\n  "a": 1, // keep\n}', ['b'], 2, '{\n  "a": 1, // keep\n  "b": 2,\n}'],
+				['{\n  "a": 1, // keep\n  "b": 2\n}', ['b'], undefined, '{\n  "a": 1 // keep\n}'],
+				['{\n  "a": 1,\n  "b": 2 // remove\n}', ['b'], undefined, '{\n  "a": 1\n}'],
+				['{\n  "a": 1, // keep\n  "b": 2, // remove\n}', ['b'], undefined, '{\n  "a": 1 // keep\n}'],
+				['{\n  "a": 1, // keep\n  "b": 2, // remove\n  "c": 3\n}', ['b'], undefined, '{\n  "a": 1, // keep\n  "c": 3\n}'],
+				['{\n  "a": 1 // remove\n}', ['a'], undefined, '{\n}']
+			];
+			for (const [input, path, value, output] of cases) {
+				test(`property inline comments (${JSON.stringify(eol)}, format=${formatted}): ${input}, value=${value}`, () => {
+					const content = input.replace(/\n/g, eol);
+					const edits = modify(content, path, value, commentOptions);
+					if (formatted) {
+						assertEdit(content, edits, output.replace(/\n/g, eol));
+					} else {
+						const result = applyEdits(content, edits);
+						const errors: ParseError[] = [];
+						assert.deepEqual(parse(result, errors, { allowTrailingComma: true }), parse(output));
+						assert.deepEqual(errors, []);
+						assert.ok(!result.includes('// remove'));
+						if (input.includes('// keep')) {
+							assert.match(result, /"a": 1,? *\/\/ keep/);
+						}
+					}
+				});
+			}
+		}
+	}
+
+	test('property block comments and following standalone comments', () => {
+		const content = '{\n  "a": 1 /* keep */\n  // standalone\n}';
+		assertEdit(content, modify(content, ['b'], 2, options), '{\n  "a": 1, /* keep */\n  "b": 2\n  // standalone\n}');
+		const remove = '{\n  "a": 1, /* keep */\n  "b": 2 /* remove */\n}';
+		assertEdit(remove, modify(remove, ['b'], undefined, options), '{\n  "a": 1 /* keep */\n}');
+	});
+
+	test('insert property after inline comment at custom index', () => {
+		const content = '{\n  "a": 1, // keep\n  "c": 3\n}';
+		assertEdit(content, modify(content, ['b'], 2, { ...options, getInsertionIndex: () => 1 }),
+			'{\n  "a": 1, // keep\n  "b": 2,\n  "c": 3\n}');
 	});
 
 	test('set item', () => {
