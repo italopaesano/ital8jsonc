@@ -6,7 +6,7 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { applyEdits, Edit, FormattingOptions, ModificationOptions, modify, parse, ParseError } from '../main.js';
+import { applyEdits, Edit, findNodeAtLocation, FormattingOptions, getNodePath, ModificationOptions, modify, parse, ParseError, parseTree } from '../main.js';
 
 suite('JSON - edits', () => {
 
@@ -131,6 +131,14 @@ suite('JSON - edits', () => {
 		content = '//comment';
 		edits = modify(content, ['foo', 0], 'bar', options);
 		assertEdit(content, edits, '{\n  "foo": [\n    "bar"\n  ]\n} //comment');
+	});
+
+	test('remove property using its node path', () => {
+		const content = '{"outer":{"remove":1,"keep":2},"sibling":3}';
+		const root = parseTree(content)!;
+		const property = findNodeAtLocation(root, ['outer'])!.children![0];
+		const edits = modify(content, getNodePath(property), undefined, {});
+		assertEdit(content, edits, '{"outer":{"keep":2},"sibling":3}');
 	});
 
 	test('remove property', () => {
