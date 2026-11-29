@@ -22,6 +22,8 @@ export function createScanner(text: string, ignoreTrivia: boolean = false): JSON
 		tokenLineStartOffset = 0,
 		prevTokenLineStartOffset = 0,
 		scanError: ScanError = ScanError.None;
+	let lineOffsets: number[] | undefined;
+	let seekPosition = 0;
 
 	function scanHexDigits(count: number, exact?: boolean): number {
 		let digits = 0;
@@ -55,6 +57,12 @@ export function createScanner(text: string, ignoreTrivia: boolean = false): JSON
 		tokenOffset = 0;
 		token = SyntaxKind.Unknown;
 		scanError = ScanError.None;
+		// Lines are counted from here. Where this line is in the text is looked up only if somebody asks for it.
+		seekPosition = newPosition;
+		lineNumber = 0;
+		tokenLineStartOffset = 0;
+		lineStartOffset = 0;
+		prevTokenLineStartOffset = 0;
 	}
 
 	function scanNumber(): string {
@@ -376,6 +384,40 @@ export function createScanner(text: string, ignoreTrivia: boolean = false): JSON
 		return result;
 	}
 
+	/** The line that contains the position of the last `setPosition`. */
+	function getSeekLine(): number {
+		if (seekPosition === 0) {
+			return 0;
+		}
+		if (!lineOffsets) {
+			lineOffsets = [0];
+			for (let i = 0; i < len; i++) {
+				const ch = text.charCodeAt(i);
+				if (isLineBreak(ch)) {
+					if (ch === CharacterCodes.carriageReturn && text.charCodeAt(i + 1) === CharacterCodes.lineFeed) {
+						i++;
+					}
+					lineOffsets.push(i + 1);
+				}
+			}
+		}
+		let low = 0, high = lineOffsets.length;
+		while (low < high) {
+			const mid = (low + high) >> 1;
+			if (lineOffsets[mid] > seekPosition) {
+				high = mid;
+			} else {
+				low = mid + 1;
+			}
+		}
+		return low - 1;
+	}
+
+	function getTokenStartCharacter(): number {
+		const line = lineStartOffset === 0 ? getSeekLine() : 0; // on a later line, its start is already known
+		return tokenOffset - (line > 0 ? lineOffsets![line] : prevTokenLineStartOffset);
+	}
+
 	return {
 		setPosition: setPosition,
 		getPosition: () => pos,
@@ -384,8 +426,8 @@ export function createScanner(text: string, ignoreTrivia: boolean = false): JSON
 		getTokenValue: () => value,
 		getTokenOffset: () => tokenOffset,
 		getTokenLength: () => pos - tokenOffset,
-		getTokenStartLine: () => lineStartOffset,
-		getTokenStartCharacter: () => tokenOffset - prevTokenLineStartOffset,
+		getTokenStartLine: () => getSeekLine() + lineStartOffset,
+		getTokenStartCharacter: getTokenStartCharacter,
 		getTokenError: () => scanError,
 	};
 }
