@@ -57,9 +57,7 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 				} else {
 					removeBegin = parent.offset + 1;
 					if (parent.children.length > 1) {
-						// remove the comma of the next node
-						let next = parent.children[1];
-						removeEnd = next.offset;
+						removeEnd = getFirstPropertyRemovalEnd(text, removeEnd, parent.children[1].offset);
 					} else {
 						// only property: also remove a trailing comma, `{ "a": 1, }` must not become `{ , }`
 						const scanner = createScanner(text, true);
@@ -145,6 +143,25 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 	} else {
 		throw new Error(`Can not add ${typeof lastSegment !== 'number' ? 'index' : 'property'} to parent of type ${parent.type}`);
 	}
+}
+
+function getFirstPropertyRemovalEnd(text: string, valueEnd: number, nextPropertyOffset: number): number {
+	const scanner = createScanner(text);
+	scanner.setPosition(valueEnd);
+	let foundComma = false;
+	let lineBreak = -1;
+	while (scanner.getPosition() < nextPropertyOffset) {
+		const token = scanner.scan();
+		if (!foundComma) {
+			foundComma = token === SyntaxKind.CommaToken;
+		} else if (token === SyntaxKind.LineBreakTrivia) {
+			lineBreak = scanner.getTokenOffset();
+		} else if (lineBreak !== -1 && (token === SyntaxKind.LineCommentTrivia || token === SyntaxKind.BlockCommentTrivia)) {
+			// Keep the line break and indentation of a standalone comment on the next property.
+			return lineBreak;
+		}
+	}
+	return nextPropertyOffset;
 }
 
 function withFormatting(text: string, edit: Edit, options: ModificationOptions): Edit[] {
