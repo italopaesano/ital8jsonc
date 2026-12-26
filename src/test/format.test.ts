@@ -353,6 +353,21 @@ suite('JSON - formatter', () => {
 		format(content, expected);
 	});
 
+	test('keepLines preserves leading line breaks in a full-document range', () => {
+		const options = { tabSize: 2, insertSpaces: true, keepLines: true };
+		for (const eol of ['\n', '\r\n']) {
+			const content = ['', '', '{', '"a":1', '}'].join(eol);
+			const expected = ['', '', '{', '  "a": 1', '}'].join(eol);
+			const range = { offset: 0, length: content.length };
+			assert.strictEqual(applyEdits(content, Formatter.format(content, range, options)), expected);
+			assert.strictEqual(applyEdits(content, Formatter.format(content, undefined, options)), expected);
+		}
+	});
+
+	test('keepLines preserves a blank line at the start of a partial range', () => {
+		format('// header\n|\n{"a":1}|\n// footer', '// header\n\n{ "a": 1 }\n// footer', true, false, true);
+	});
+
 	test('range with existing indent', () => {
 		const content = [
 			'{ "a": {},',
