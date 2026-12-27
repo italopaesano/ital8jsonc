@@ -453,6 +453,7 @@ export function visit(text: string, visitor: JSONVisitor, options: ParseOptions 
 
 	const disallowComments = options && options.disallowComments;
 	const allowTrailingComma = options && options.allowTrailingComma;
+	const allowUnquotedKeys = options && options.allowUnquotedKeys;
 	function scanNext(): SyntaxKind {
 		while (true) {
 			const token = _scanner.scan();
@@ -488,6 +489,9 @@ export function visit(text: string, visitor: JSONVisitor, options: ParseOptions 
 					}
 					break;
 				case SyntaxKind.Unknown:
+					if (allowUnquotedKeys && isIdentifier(_scanner.getTokenValue())) {
+						return token; // a key, or an error for whoever expected something else
+					}
 					handleError(ParseErrorCode.InvalidSymbol);
 					break;
 				case SyntaxKind.Trivia:
@@ -558,8 +562,22 @@ export function visit(text: string, visitor: JSONVisitor, options: ParseOptions 
 		return true;
 	}
 
+	function isKey(): boolean {
+		switch (_scanner.getToken()) {
+			case SyntaxKind.StringLiteral:
+				return true;
+			case SyntaxKind.Unknown: // scanNext lets only identifiers through
+			case SyntaxKind.TrueKeyword:
+			case SyntaxKind.FalseKeyword:
+			case SyntaxKind.NullKeyword:
+				return !!allowUnquotedKeys;
+			default:
+				return false;
+		}
+	}
+
 	function parseProperty(): boolean {
-		if (_scanner.getToken() !== SyntaxKind.StringLiteral) {
+		if (!isKey()) {
 			handleError(ParseErrorCode.PropertyNameExpected, [], [SyntaxKind.CloseBraceToken, SyntaxKind.CommaToken]);
 			return false;
 		}
@@ -732,4 +750,11 @@ export function getNodeType(value: any): NodeType {
 		}
 		default: return 'null';
 	}
+}
+
+/**
+ * Whether the text can be an object key without quotes: a JavaScript identifier, as in JSON5.
+ */
+export function isIdentifier(text: string): boolean {
+	return /^[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u.test(text);
 }

@@ -6,15 +6,33 @@ uses in its settings files.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> **Work in progress, not on npm yet.** Today this package does what `jsonc-parser` does.
-> The goal of the fork is to edit a file without losing its comments, or moving them to
-> another key: that part is still to be written.
+> **Work in progress, not on npm yet.** The names of the functions can still change.
 
-What is different from `jsonc-parser` so far:
+```js
+import { setValue } from 'ital8jsonc';
 
- - it works with both `require` and `import` (`jsonc-parser` 4 is ESM-only);
- - it has the fixes made after `4.0.0-next.2`: a `__proto__` key in the text is a key like
-   any other, and no longer changes the prototype of the object you get.
+const text = `{
+  "host": "localhost",
+  "port": 8080 // behind the proxy
+}`;
+
+setValue(text, ['debug'], true).text;
+// {
+//   "host": "localhost",
+//   "port": 8080, // behind the proxy
+//   "debug": true
+// }
+```
+
+What it adds to `jsonc-parser`:
+
+ - [four functions that change a text and keep its comments](#changing-a-text), in objects and in arrays;
+ - [`parseStrict`](#reading-a-text), which refuses a broken text instead of giving back a part of it;
+ - keys without quotes, as in JSON5: `{ port: 8080 }`;
+ - it works with both `require` and `import` (`jsonc-parser` 4 is ESM-only).
+
+All the functions of `jsonc-parser` are here too, with the same names. It has the fixes made after `4.0.0-next.2`: a
+`__proto__` key in the text is a key like any other, and no longer changes the prototype of the object you get.
 
 This project is not affiliated with Microsoft, nor endorsed by it.
 
@@ -41,8 +59,81 @@ import { parse } from 'ital8jsonc';           // ES modules
 const { parse } = require('ital8jsonc');      // CommonJS
 ```
 
+Reading a text
+--------------
+
+```js
+parseStrict('{ "requiresAuth": tru }');
+// SyntaxError: Value expected at line 1, column 19
+
+parse('{ "requiresAuth": tru }');
+// {}   <- the errors are in a list, that you have to remember to look at
+```
+
+`parseStrict(text, options?)` accepts comments, trailing commas, keys without quotes and a leading byte order mark. The
+error is a `SyntaxError` with `code`, `offset`, `line` and `column`. To accept less, use the options of `parse`:
+`{ allowTrailingComma: false, allowUnquotedKeys: false, disallowComments: true }` is plain JSON.
+
+Changing a text
+---------------
+
+| Function | What it does |
+|---|---|
+| `setValue(text, path, value, options?)` | Changes a value, or adds it if it does not exist |
+| `insertValue(text, path, value, options?)` | Adds a value: in an array at that index (`-1`: at the end), in an object as a new key |
+| `removeValue(text, path)` | Removes a key or an element, with its comments |
+| `renameKey(text, path, newKey)` | Renames a key, which stays in its place |
+
+A path is an array of keys and indexes: `['rules', 0, 'to']`. With `{ before: 'key' }` or `{ after: 'key' }` a new key goes
+next to another one, instead of at the end.
+
+They do not touch any file. They give back an object:
+
+ - `text`: the new text;
+ - `changed`: `false` if there was nothing to do; the text is then the same;
+ - `droppedComments`: the comments that could not be kept, each with its `path` and its `text`.
+
+`setValue` also takes a whole object, or the whole document with the path `[]`. It finds what is different, and writes only
+that:
+
+```js
+const config = parseStrict(text);
+config.port = 9090;
+delete config.debug;
+setValue(text, [], config).text;   // the rest is as it was, comments included
+```
+
+### Who owns a comment
+
+```jsonc
+{ // 4. the object
+  // 3. nobody: a section
+
+  // 1. "port"
+  "port": 8080, // 2. "port", too
+  "tags": ["a" /* 2. "a" */, /* 1. "b" */ "b"]
+}
+```
+
+ 1. The comments right above a key are its own.
+ 2. The comment beside a value, on the same line, is its own. Between two values on one line, the comma decides.
+ 3. An empty line separates: what is above it is of nobody, and stays where it is.
+ 4. The comment beside a `{` or a `[` is of the object, or of the array.
+ 5. The same holds for the elements of an array. An element that changes place takes its comments along.
+ 6. What cannot be kept is in `droppedComments`. It happens when a value with comments inside is replaced by something of
+    another type, or when the elements of an array change so much that there is no way to tell which is which. The comments
+    of what *you* remove go away with it, and are not listed.
+ 7. If a key is written twice in the same object, it is refused: there is no way to know which one you mean.
+ 8. The new text is read again before you get it. If it did not say exactly what you asked, you would get an error.
+ 9. New text is written as the rest: line breaks, indentation, last comma, quotes around the keys.
+
+One limit: a comma at the start of a line, instead of at the end of the line before, may leave the comment that follows it
+below its value instead of beside it.
+
 API
 ---
+
+These are the functions that come from `jsonc-parser`.
 
 ### Scanner:
 ```typescript

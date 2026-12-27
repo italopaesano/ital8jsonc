@@ -8,6 +8,8 @@ import * as formatter from './impl/format.js';
 import * as edit from './impl/edit.js';
 import * as scanner from './impl/scanner.js';
 import * as parser from './impl/parser.js';
+import * as strict from './impl/strict.js';
+import * as keepComments from './impl/keep-comments.js';
 
 /**
  * Creates a JSON scanner on the given text.
@@ -104,6 +106,14 @@ export const getLocation: (text: string, position: number) => Location = parser.
 export const parse: (text: string, errors?: ParseError[], options?: ParseOptions) => any = parser.parse;
 
 /**
+ * Parses the given text and returns the object the JSON content represents. Unlike {@linkcode parse}, it never returns
+ * the value of a broken text: on the first error it throws a `SyntaxError` with the position, see {@linkcode JsoncSyntaxError}.
+ *
+ * It accepts comments, trailing commas, keys without quotes and a leading byte order mark. Use `options` to accept less.
+ */
+export const parseStrict: (text: string, options?: ParseOptions) => any = strict.parseStrict;
+
+/**
  * Assigns `value` to `obj[key]`, preserving `__proto__` as an own data property without invoking the prototype setter.
  */
 export const setObjectProperty: (obj: Record<string, unknown>, key: string, value: unknown) => void = parser.setObjectProperty;
@@ -144,6 +154,19 @@ export const visit: (text: string, visitor: JSONVisitor, options?: ParseOptions)
  * of comments with a replaceCharacter
  */
 export const stripComments: (text: string, replaceCh?: string) => string = parser.stripComments;
+
+/**
+ * What {@linkcode parseStrict} throws: a `SyntaxError` that says where the text is broken.
+ */
+export interface JsoncSyntaxError extends SyntaxError {
+	/** The error, with the name that {@linkcode printParseErrorCode} gives to it. */
+	code: string;
+	/** Where the error starts, counted from 0. */
+	offset: number;
+	/** The same position as a line and a column, both counted from 1. */
+	line: number;
+	column: number;
+}
 
 export interface ParseError {
 	error: ParseErrorCode;
@@ -237,6 +260,10 @@ export interface Location {
 export interface ParseOptions {
 	disallowComments?: boolean;
 	allowTrailingComma?: boolean;
+	/**
+	 * Accepts object keys without quotes, when they are identifiers: `{ port: 3000 }`.
+	 */
+	allowUnquotedKeys?: boolean;
 	allowEmptyContent?: boolean;
 }
 
@@ -447,3 +474,76 @@ export function modify(text: string, path: JSONPath, value: any, options: Modifi
 	}
 	return text;
 }
+
+/**
+ * The result of {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey}.
+ */
+export interface EditedText {
+	/**
+	 * The new text, or the same one if there was nothing to change.
+	 */
+	text: string;
+	changed: boolean;
+	/**
+	 * The comments that could not be kept, because the value they were in, or the element they were about, is no
+	 * longer there. The comments of what you remove go away with it, and are not listed.
+	 */
+	droppedComments: DroppedComment[];
+}
+
+export interface DroppedComment {
+	/**
+	 * Where the comment was, in the old text.
+	 */
+	path: JSONPath;
+	/**
+	 * The comment as it was written, with its `//`.
+	 */
+	text: string;
+}
+
+/**
+ * Where to put a new key. Without options it goes at the end of the object.
+ */
+export interface InsertionOptions {
+	/**
+	 * Before this key of the same object, and before its comments.
+	 */
+	before?: string;
+	/**
+	 * After this key of the same object.
+	 */
+	after?: string;
+}
+
+/**
+ * Sets a value and keeps the comments. Only what is different is written again: with a whole object or array as value,
+ * the parts that do not change keep their comments and their layout.
+ *
+ * @param text JSON with comments. If it is broken, a `SyntaxError` is thrown as in {@linkcode parseStrict}.
+ * @param path Keys and indexes, from the root. An empty path is the whole document. What does not exist is created;
+ * for an array the index can be, at most, the one after the last element.
+ * @param value Anything JSON can write.
+ * @param options Where to put the key, if it is new.
+ */
+export const setValue: (text: string, path: JSONPath, value: unknown, options?: InsertionOptions) => EditedText = keepComments.setValue;
+
+/**
+ * Inserts a value and keeps the comments. In an array, the last segment of the path is the index the new element will
+ * have, or -1 to add it at the end. In an object it is a key that must not exist yet.
+ */
+export const insertValue: (text: string, path: JSONPath, value: unknown, options?: InsertionOptions) => EditedText = keepComments.insertValue;
+
+/**
+ * Removes a key or an array element, together with its comments. If it does not exist, nothing changes.
+ */
+export const removeValue: (text: string, path: JSONPath) => EditedText = keepComments.removeValue;
+
+/**
+ * Renames a key, which stays in its place with its value and its comments. If it does not exist, nothing changes. If the
+ * object already has the new key, an error is thrown.
+ *
+ * @param path The path of the key with its old name.
+ * @param newKey The new name.
+ */
+export const renameKey: (text: string, path: JSONPath, newKey: string) => EditedText = keepComments.renameKey;
