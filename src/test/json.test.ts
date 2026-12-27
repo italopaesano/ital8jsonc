@@ -984,7 +984,7 @@ suite('JSON', () => {
 			const scanner = createScanner(text);
 			scanner.setPosition(i * 45);
 			scanner.scan();
+			assert.ok(Date.now() - started < 5000, `only ${i} of 20000 scanners in ${Date.now() - started} ms: each one is reading the whole text`);
 		}
-		assert.ok(Date.now() - started < 5000, `it took ${Date.now() - started} ms`);
 	});
 });

@@ -15,6 +15,13 @@
   - 145 (Alexander G Ammann): with a key written twice, `modify` changes the one that `parse` reads;
   - 148 (Pharex38): `stripComments` with a replacement character keeps the offsets;
   - 153 (Federico Brancasi): removing something inside an object that does not exist changes nothing, and does not throw.
+  - 142 (fhgffy): `Location.matches` understands `**`;
+  - 149 (nyvexis1): `getNodePath` of a property includes its key. Removing that path removed the whole object;
+  - 150 (pasmud): a comment that is never closed is not longer than the text;
+  - 155 (Pradeep Ramola): the scanner gives the right line and character after `setPosition`;
+  - 157 (Pradeep Ramola) and 169 (QMSFengShao): `format` with `keepLines` neither doubles nor loses the first blank lines;
+  - 159 (Pradeep Ramola): in `visit`, skipping an object or array no longer hides what comes after it;
+  - 167 (Jaideep Pyne): `isAtPropertyKey` is false after an object is closed.
 - the package works with both `require` and `import`.
 - requires Node.js 22 or later.
 
