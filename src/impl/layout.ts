@@ -203,6 +203,9 @@ export function readStyle(text: string, root: Node): Style {
 	for (const node of queue) { // the loop also visits what is added on the way
 		if (node.type === 'property') {
 			const [key, value] = node.children!;
+			if (!value) {
+				continue; // `modify` also works on broken texts
+			}
 			const between = text.substring(key.offset + key.length, value.offset);
 			if (colon === undefined && /^[ \t]*:[ \t]*$/.test(between)) {
 				colon = (between.startsWith(':') ? '' : ' ') + ':' + (between.endsWith(':') ? '' : ' ');

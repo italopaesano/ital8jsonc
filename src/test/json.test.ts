@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import {
 	SyntaxKind, createScanner, parse, getLocation, Node, ParseError, parseTree, ParseErrorCode,
-	ParseOptions, Segment, findNodeAtLocation, getNodeValue, getNodePath, ScanError, visit, JSONVisitor, JSONPath
+	ParseOptions, Segment, findNodeAtLocation, getNodeValue, getNodePath, ScanError, visit, JSONVisitor, JSONPath, stripComments
 } from '../main.js';
 
 function assertKinds(text: string, ...kinds: SyntaxKind[]): void {
@@ -140,6 +140,25 @@ suite('JSON', () => {
 		assertKinds(']', SyntaxKind.CloseBracketToken);
 		assertKinds(':', SyntaxKind.ColonToken);
 		assertKinds(',', SyntaxKind.CommaToken);
+	});
+
+	test('comment token value', () => {
+		for (const [text, comment] of [['[1, // line', '// line'], ['{"a":1,/* block */}', '/* block */'], ['/* first */', '/* first */']]) {
+			const scanner = createScanner(text);
+			let kind: SyntaxKind;
+			while ((kind = scanner.scan()) !== SyntaxKind.LineCommentTrivia && kind !== SyntaxKind.BlockCommentTrivia) {
+				assert.notStrictEqual(kind, SyntaxKind.EOF, text);
+			}
+			assert.strictEqual(scanner.getTokenValue(), comment, text);
+		}
+	});
+
+	test('stripComments keeps offsets with a replace character', () => {
+		const text = '{"a": 1, /* x\n y */ "b": 2} // end';
+		const stripped = stripComments(text, ' ');
+		assert.strictEqual(stripped, '{"a": 1,     \n      "b": 2}       ');
+		assert.strictEqual(stripped.length, text.length);
+		assert.strictEqual(stripComments(text), '{"a": 1,  "b": 2} ');
 	});
 
 	test('comments', () => {
@@ -714,6 +733,14 @@ suite('JSON', () => {
 		assertNodeAtLocation(root, ['key2', 2, 0], {});
 		assertNodeAtLocation(root, ['key3', 'key31', 'key311'], undefined);
 		assertNodeAtLocation(root, ['key3', 'key32'], 32);
+	});
+
+	test('tree: find effective value for duplicate properties', () => {
+		const text = '{"key":1,"key":2,"outer":{"key":3,"key":4},"outer":{"key":5}}';
+		const root = parseTree(text);
+		assert.deepStrictEqual(parse(text), { key: 2, outer: { key: 5 } });
+		assertNodeAtLocation(root, ['key'], 2);
+		assertNodeAtLocation(root, ['outer', 'key'], 5);
 	});
 
 	test('location: matches', () => {

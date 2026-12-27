@@ -6,6 +6,7 @@
 
 import { Edit, ParseError, Node, JSONPath, Segment, ModificationOptions } from '../main.js';
 import { format, isEOL } from './format.js';
+import { addTo, Item, Place, removeFrom } from './keep-comments.js';
 import { parseTree, findNodeAtLocation } from './parser.js';
 
 export function removeProperty(text: string, path: JSONPath, options: ModificationOptions): Edit[] {
@@ -15,7 +16,7 @@ export function removeProperty(text: string, path: JSONPath, options: Modificati
 export function setProperty(text: string, originalPath: JSONPath, value: any, options: ModificationOptions): Edit[] {
 	const path = originalPath.slice();
 	const errors: ParseError[] = [];
-	const root = parseTree(text, errors);
+	const root = parseTree(text, errors, { allowTrailingComma: true });
 	let parent: Node | undefined = void 0;
 
 	let lastSegment: Segment | undefined = void 0;
@@ -33,10 +34,18 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 		}
 	}
 
+	if (root && parent && Array.isArray(parent.children) && isSound(parent, errors)) {
+		const newText = changeChildren(text, root, parent, lastSegment!, value, options);
+		if (newText !== undefined) {
+			return withFormatting(text, difference(text, newText), options, true);
+		}
+	}
+	// What follows is for values that are only replaced, and for texts that are broken right where the change goes.
+
 	if (!parent) {
 		// empty document
 		if (value === void 0) { // delete
-			throw new Error('Can not delete in empty document');
+			return []; // property does not exist, nothing to do
 		}
 		return withFormatting(text, { offset: root ? root.offset : 0, length: root ? root.length : 0, content: JSON.stringify(value) }, options);
 	} else if (parent.type === 'object' && typeof lastSegment === 'string' && Array.isArray(parent.children)) {
@@ -96,7 +105,7 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 				edit = { offset: previous.offset + previous.length, length: 0, content: ',' + newProperty };
 			}
 			return withFormatting(text, edit, options);
-		} else if (value === void 0 && parent.children.length >= 0) {
+		} else if (value === void 0 && insertIndex >= 0 && insertIndex < parent.children.length) {
 			// Removal
 			const removalIndex = lastSegment;
 			const toRemove = parent.children[removalIndex];
@@ -139,7 +148,66 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 	}
 }
 
-function withFormatting(text: string, edit: Edit, options: ModificationOptions): Edit[] {
+/**
+ * Whether the text between the children is right. Inside of them there can be any error, but not at their very start:
+ * a missing comma is reported there.
+ */
+function isSound(parent: Node, errors: ParseError[]): boolean {
+	const isInside = (offset: number, node: Node) => offset > node.offset && offset < node.offset + node.length;
+	return !errors.some(({ offset }) => offset >= parent.offset && offset <= parent.offset + parent.length
+		&& !parent.children!.some(child => isInside(offset, child)));
+}
+
+/**
+ * Adds or removes a property or an element, with the same rules about comments as `setValue` and `removeValue`.
+ * Gives back `undefined` if there is nothing to add or remove.
+ */
+function changeChildren(text: string, root: Node, parent: Node, segment: Segment, value: any, options: ModificationOptions): string | undefined {
+	const children = parent.children!;
+	const count = children.length;
+	if (parent.type === 'object' && typeof segment === 'string') {
+		const existing = findNodeAtLocation(parent, [segment]);
+		if (value === void 0) {
+			return existing && existing.parent && removeFrom(text, parent, children.indexOf(existing.parent), true);
+		}
+		if (existing) {
+			return undefined;
+		}
+		const index = options.getInsertionIndex ? options.getInsertionIndex(children.map(p => p.children![0].value)) : count;
+		const place: Place = index > 0 ? { index: Math.min(index, count) - 1, side: 'after' } : { index: 0, side: 'before' };
+		return addTo(text, root, parent, place, [unformatted(`${JSON.stringify(segment)}: ${JSON.stringify(value)}`)]);
+	}
+	if (parent.type === 'array' && typeof segment === 'number') {
+		if (value === void 0) {
+			return children[segment] && removeFrom(text, parent, segment, true);
+		}
+		if (segment >= 0 && segment < count && !options.isArrayInsertion) {
+			return undefined;
+		}
+		const place: Place = segment >= 0 && segment < count ? { index: segment, side: 'before' } : { index: count - 1, side: 'after' };
+		return addTo(text, root, parent, place, [unformatted(JSON.stringify(value))]);
+	}
+	return undefined;
+}
+
+function unformatted(content: string): Item {
+	return { needsLines: false, print: () => ({ head: content, tail: '' }) };
+}
+
+/** The smallest edit that turns a text into another. */
+function difference(text: string, newText: string): Edit {
+	let start = 0;
+	while (start < text.length && text[start] === newText[start]) {
+		start++;
+	}
+	let end = 0;
+	while (end < text.length - start && end < newText.length - start && text[text.length - 1 - end] === newText[newText.length - 1 - end]) {
+		end++;
+	}
+	return { offset: start, length: text.length - start - end, content: newText.substring(start, newText.length - end) };
+}
+
+function withFormatting(text: string, edit: Edit, options: ModificationOptions, wholeLines = false): Edit[] {
 	if (!options.formattingOptions) {
 		return [edit];
 	}
@@ -149,7 +217,7 @@ function withFormatting(text: string, edit: Edit, options: ModificationOptions):
 	// format the new text
 	let begin = edit.offset;
 	let end = edit.offset + edit.content.length;
-	if (edit.length === 0 || edit.content.length === 0) { // insert or remove
+	if (wholeLines || edit.length === 0 || edit.content.length === 0) { // insert or remove
 		while (begin > 0 && !isEOL(newText, begin - 1)) {
 			begin--;
 		}

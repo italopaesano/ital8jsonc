@@ -6,7 +6,7 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { Edit, FormattingOptions, ModificationOptions, modify } from '../main.js';
+import { applyEdits, Edit, FormattingOptions, ModificationOptions, modify, parse, ParseError } from '../main.js';
 
 suite('JSON - edits', () => {
 
@@ -51,6 +51,27 @@ suite('JSON - edits', () => {
 		content = '{\n  "a": "b",  "x": "y"\n}';
 		edits = modify(content, ['a'], null, options);
 		assertEdit(content, edits, '{\n  "a": null,  "x": "y"\n}');
+	});
+
+	test('set the effective duplicate property value', () => {
+		const text = '{"key":1,"key":2,"outer":{"key":3,"key":4},"other":5}';
+		const topLevel = applyEdits(text, modify(text, ['key'], 6, {}));
+		assert.strictEqual(topLevel, '{"key":1,"key":6,"outer":{"key":3,"key":4},"other":5}');
+		assert.deepStrictEqual(parse(topLevel), { key: 6, outer: { key: 4 }, other: 5 });
+
+		const nested = applyEdits(text, modify(text, ['outer', 'key'], 7, {}));
+		assert.strictEqual(nested, '{"key":1,"key":2,"outer":{"key":3,"key":7},"other":5}');
+		assert.deepStrictEqual(parse(nested), { key: 2, outer: { key: 7 }, other: 5 });
+
+		const duplicateParent = '{"outer":{"key":1},"other":5,"outer":{"key":2}}';
+		const changedParent = applyEdits(duplicateParent, modify(duplicateParent, ['outer', 'key'], 8, {}));
+		assert.strictEqual(changedParent, '{"outer":{"key":1},"other":5,"outer":{"key":8}}');
+		assert.deepStrictEqual(parse(changedParent), { outer: { key: 8 }, other: 5 });
+
+		const formatted = '{\n  "key": 1,\n  "other": 5,\n  "key": 2\n}';
+		const changedFormatted = applyEdits(formatted, modify(formatted, ['key'], 9, options));
+		assert.strictEqual(changedFormatted, '{\n  "key": 1,\n  "other": 5,\n  "key": 9\n}');
+		assert.deepStrictEqual(parse(changedFormatted), { key: 9, other: 5 });
 	});
 
 	test('insert property', () => {
@@ -126,6 +147,95 @@ suite('JSON - edits', () => {
 		assertEdit(content, edits, '{\n  "x": "y"\n}');
 	});
 
+	test('remove property whose parent does not exist', () => {
+		let content = '{\n  "x": "y"\n}';
+		let edits = modify(content, ['[typescript]', 'editor.formatOnSave'], undefined, options);
+		assertEdit(content, edits, content);
+
+		content = '';
+		edits = modify(content, ['x'], undefined, options);
+		assertEdit(content, edits, content);
+	});
+
+	test('remove the only property with a trailing comma', () => {
+		let content = '{\n  "x": "y",\n}';
+		let edits = modify(content, ['x'], undefined, options);
+		assertEdit(content, edits, '{\n}');
+
+		content = '{\n  "a": {\n    "x": "y",\n  }\n}';
+		edits = modify(content, ['a', 'x'], undefined, options);
+		assertEdit(content, edits, '{\n  "a": {\n  }\n}');
+
+		// the comment beside it goes away too, before or after the comma
+		content = '{\n  "x": "y", // note\n}';
+		edits = modify(content, ['x'], undefined, options);
+		assertEdit(content, edits, '{\n}');
+	});
+
+	test('remove first property keeps standalone comment before next property', () => {
+		const content = '{\n  "x": "y",\n  // This is a comment\n  "test": "1"\n}';
+		const edits = modify(content, ['x'], undefined, options);
+		assertEdit(content, edits, '{\n  // This is a comment\n  "test": "1"\n}');
+	});
+
+	test('remove first property separates trailing and standalone comments without formatting', () => {
+		const content = '{"nested": {\r\n  "a": 1, // about a\r\n  /* about b */\r\n  // more about b\r\n  "b": 2\r\n}}';
+		const edits = modify(content, ['nested', 'a'], undefined, {});
+		assertEdit(content, edits, '{"nested": {\r\n  /* about b */\r\n  // more about b\r\n  "b": 2\r\n}}');
+	});
+
+	test('remove first property ignores commas and line breaks inside trailing comments', () => {
+		const content = '{"a": 1 /* a,\ncontinued */, /* a\ncontinued */\n  // b\n  "b": 2}';
+		const edits = modify(content, ['a'], undefined, {});
+		assertEdit(content, edits, '{\n  // b\n  "b": 2}');
+	});
+
+	for (const eol of ['\n', '\r\n']) {
+		for (const formatted of [true, false]) {
+			const commentOptions: ModificationOptions = formatted ? { formattingOptions: { ...formattingOptions, eol } } : {};
+			const cases: [string, string[], unknown, string][] = [
+				['{\n  "a": 1 // keep\n}', ['b'], 2, '{\n  "a": 1, // keep\n  "b": 2\n}'],
+				['{\n  "a": 1, // keep\n}', ['b'], 2, '{\n  "a": 1, // keep\n  "b": 2,\n}'],
+				['{\n  "a": 1, // keep\n  "b": 2\n}', ['b'], undefined, '{\n  "a": 1 // keep\n}'],
+				['{\n  "a": 1,\n  "b": 2 // remove\n}', ['b'], undefined, '{\n  "a": 1\n}'],
+				['{\n  "a": 1, // keep\n  "b": 2, // remove\n}', ['b'], undefined, '{\n  "a": 1 // keep\n}'],
+				['{\n  "a": 1, // keep\n  "b": 2, // remove\n  "c": 3\n}', ['b'], undefined, '{\n  "a": 1, // keep\n  "c": 3\n}'],
+				['{\n  "a": 1 // remove\n}', ['a'], undefined, '{\n}']
+			];
+			for (const [input, path, value, output] of cases) {
+				test(`property inline comments (${JSON.stringify(eol)}, format=${formatted}): ${input}, value=${value}`, () => {
+					const content = input.replace(/\n/g, eol);
+					const edits = modify(content, path, value, commentOptions);
+					if (formatted) {
+						assertEdit(content, edits, output.replace(/\n/g, eol));
+					} else {
+						const result = applyEdits(content, edits);
+						const errors: ParseError[] = [];
+						assert.deepEqual(parse(result, errors, { allowTrailingComma: true }), parse(output));
+						assert.deepEqual(errors, []);
+						assert.ok(!result.includes('// remove'));
+						if (input.includes('// keep')) {
+							assert.match(result, /"a": 1,? *\/\/ keep/);
+						}
+					}
+				});
+			}
+		}
+	}
+
+	test('property block comments and following standalone comments', () => {
+		const content = '{\n  "a": 1 /* keep */\n  // standalone\n}';
+		assertEdit(content, modify(content, ['b'], 2, options), '{\n  "a": 1, /* keep */\n  "b": 2\n  // standalone\n}');
+		const remove = '{\n  "a": 1, /* keep */\n  "b": 2 /* remove */\n}';
+		assertEdit(remove, modify(remove, ['b'], undefined, options), '{\n  "a": 1 /* keep */\n}');
+	});
+
+	test('insert property after inline comment at custom index', () => {
+		const content = '{\n  "a": 1, // keep\n  "c": 3\n}';
+		assertEdit(content, modify(content, ['b'], 2, { ...options, getInsertionIndex: () => 1 }),
+			'{\n  "a": 1, // keep\n  "b": 2,\n  "c": 3\n}');
+	});
+
 	test('set item', () => {
 		let content = '{\n  "x": [1, 2, 3],\n  "y": 0\n}';
 
@@ -190,6 +300,15 @@ suite('JSON - edits', () => {
 		assertEdit(content, edits, '[]');
 	});
 
+	for (const [content, index] of [['[]', 0], ['[1]', 1], ['[1]', 99], ['[1,2]', 2], ['[1,2]', -2]] as const) {
+		test(`reject removing array index ${index} from ${content}`, () => {
+			assert.throws(() => modify(content, [index], void 0, options), {
+				name: 'Error',
+				message: `Can not remove Array index ${index} as length is not sufficient`
+			});
+		});
+	}
+
 	test('remove item in the middle of the array', () => {
 		let content = '[\n  1,\n  2,\n  3\n]';
 		let edits = modify(content, [1], void 0, options);
@@ -242,5 +361,55 @@ suite('JSON - edits', () => {
 		let content = '{}';
 		let edits = modify(content, ['foo', 'foo2'], 'bar', options);
 		assertEdit(content, edits, '{\n  "foo": {\n    "foo2": "bar"\n  }\n}');
+	});
+
+	// From here on: problems found in ital8jsonc after taking in the pull requests above.
+
+	function both(content: string, path: (string | number)[], value: any, formatted: string, unformatted: string, more: ModificationOptions = {}): void {
+		assert.strictEqual(applyEdits(content, modify(content, path, value, { ...options, ...more })), formatted);
+		assert.strictEqual(applyEdits(content, modify(content, path, value, more)), unformatted);
+	}
+
+	test('the closing bracket does not end up in the comment of the previous value', () => {
+		both('{\n  "a": 1, // keep\n  "b": 2}', ['b'], undefined, '{\n  "a": 1 // keep\n}', '{\n  "a": 1 // keep\n}');
+		both('[\n  1, // keep\n  2]', [1], undefined, '[\n  1 // keep\n]', '[\n  1 // keep\n]');
+	});
+
+	test('the whole lines that change are formatted, not only the changed characters', () => {
+		both('{\n  "a":1,"b":2, // keep\n  "c":3\n}', ['c'], undefined, '{\n  "a": 1,\n  "b": 2 // keep\n}', '{\n  "a":1,"b":2 // keep\n}');
+	});
+
+	test('a comma on another line is removed with its only property', () => {
+		both('{\n  "a": 1 // bye\n  ,\n}', ['a'], undefined, '{\n}', '{\n}');
+	});
+
+	test('the comments of array elements stay with them, as those of properties', () => {
+		both('[\n  1, // one\n  2 // two\n]', [1], undefined, '[\n  1 // one\n]', '[\n  1 // one\n]');
+		both('[\n  1, // one\n  2 // two\n]', [0], undefined, '[\n  2 // two\n]', '[\n  2 // two\n]');
+		both('[\n  1, // one\n  2 // two\n]', [-1], 3, '[\n  1, // one\n  2, // two\n  3\n]', '[\n  1, // one\n  2, // two\n  3\n]');
+		both('[\n  1, // one\n  2 // two\n]', [1], 3, '[\n  1, // one\n  3,\n  2 // two\n]', '[\n  1, // one\n  3,\n  2 // two\n]', { isArrayInsertion: true });
+		both('[\n  // about one\n  1\n]', [0], 0, '[\n  0,\n  // about one\n  1\n]', '[\n  0,\n  // about one\n  1\n]', { isArrayInsertion: true });
+	});
+
+	test('the comment beside the bracket stays there', () => {
+		both('{ // all\n}', ['a'], 1, '{ // all\n  "a": 1\n}', '{ // all\n  "a": 1\n}');
+		both('{ // all\n  "a": 1\n}', ['b'], 2, '{ // all\n  "b": 2,\n  "a": 1\n}', '{ // all\n  "b": 2,\n  "a": 1\n}', { getInsertionIndex: () => 0 });
+	});
+
+	test('an error somewhere else in the text does not matter', () => {
+		const broken = '{\n  "x": { "y": tru },\n  "a": 1 // one\n}';
+		both(broken, ['b'], 2, broken.replace('1 // one', '1, // one\n  "b": 2'), broken.replace('1 // one', '1, // one\n  "b": 2'));
+	});
+
+	test('an error right there: it does what it can, and does not throw', () => {
+		const cases: [string, (string | number)[], any, string][] = [
+			['{"a": 1 "b": 2}', ['b'], undefined, '{"a": 1}'],
+			['{"a": 1 "b": 2}', ['c'], 3, '{"a": 1 "b": 2,"c": 3}'],
+			['{"a": [1', ['a', -1], 2, '{"a": [1,2'],
+		];
+		for (const [content, path, value, expected] of cases) {
+			assert.strictEqual(applyEdits(content, modify(content, path, value, {})), expected);
+		}
+		assert.doesNotThrow(() => modify('{"": :}', ['a', 'b', 0], 9, options)); // a property without its value
 	});
 });
