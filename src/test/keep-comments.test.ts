@@ -148,6 +148,7 @@ suite('the rules about comments', () => {
 	test('5. it goes on a line of its own if its comments need it', () => {
 		gives(setValue('[1,\n  // about 2\n  2]', [], [2, 1]), '[\n  // about 2\n  2,\n  1]');
 		gives(setValue('[1, 2, 3 // three\n]', [], [3, 1, 2]), '[\n  3, // three\n  1, 2\n]');
+		gives(setValue('[1, 2, 3 // three\n]', [], [1, 3, 2]), '[1,\n  3, // three\n  2\n]');
 		gives(setValue('[1, // one\n  2, 3]', [], [2, 1, 3]), '[2, 1, // one\n  3]');
 	});
 
@@ -419,6 +420,27 @@ suite('renameKey', () => {
 	test('only keys have a name', () => {
 		assert.throws(() => renameKey('[1]', [0], 'a'), TypeError);
 		assert.throws(() => renameKey('{ "a": 1 }', ['a'], 5 as any), TypeError);
+	});
+});
+
+suite('found by the random tests', () => {
+
+	// Each of these was wrong once. The random tests found them; here they have a name.
+
+	test('a new name takes no quotes if the old one had them only out of need', () => {
+		gives(renameKey('{\n  port: 1,\n  "a-b": 2\n}', ['a-b'], 'host'), '{\n  port: 1,\n  host: 2\n}');
+	});
+
+	test('if something new appears, the comment of what disappears is declared', () => {
+		// "a" may have been removed, or may have become "x": nobody can tell
+		gives(setValue('[\n  "a", // A\n  "b",\n  "c" // C\n]', [], ['b', 'x']), '[\n  "b",\n  "x" // C\n]', [{ path: [0], text: '// A' }]);
+		gives(setValue('[\n  "a", // A\n  "b"\n]', [], ['b']), '[\n  "b"\n]');
+	});
+
+	test('a comment is never both declared and still there', () => {
+		const text = '[\n  1,\n  2\n  , // two\n  3\n]'; // the comma is on another line
+		const { text: after, droppedComments } = setValue(text, [], [1, 9]);
+		assert.deepStrictEqual([after.includes('// two'), droppedComments], [false, [{ path: [1], text: '// two' }]]);
 	});
 });
 

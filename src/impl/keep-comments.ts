@@ -391,13 +391,13 @@ function findSame(old: string[], value: string[]): { stays: Map<number, number>;
 // ---- Adding --------------------------------------------------------------------------------
 
 /** Next to which slot something is added. */
-interface Place {
+export interface Place {
 	index: number;
 	side: 'before' | 'after';
 }
 
 /** Something to add: what goes before the comma, and what goes after it. */
-interface Item {
+export interface Item {
 	/** Whether it contains comments that end with the line, so it cannot be on one line with the rest. */
 	needsLines: boolean;
 	/** The value, if it is a new one. */
@@ -454,7 +454,11 @@ function placeOf(text: string, holder: Node, path: JSONPath, options: InsertionO
 
 function add(text: string, path: JSONPath, place: Place, items: Item[]): string {
 	const root = parseTreeStrict(text);
-	const node = nodeAt(root, path)!;
+	return addTo(text, root, nodeAt(root, path)!, place, items);
+}
+
+/** Adds the items to an object or array of the tree. */
+export function addTo(text: string, root: Node, node: Node, place: Place, items: Item[]): string {
 	const style = readStyle(text, root);
 	const box = readBox(text, node);
 	if (box.slots.length === 0) {
@@ -522,9 +526,12 @@ function fill(text: string, box: Box, style: Style, items: Item[]): string {
 
 /** Whether a new object, or array, goes on one line because the ones next to it do, and it is not deeper than them. */
 function fitsOnLine(text: string, box: Box, slot: Slot, value: Plain | undefined): boolean {
-	const type = Array.isArray(value) ? 'array' : isObject(value) ? 'object' : undefined;
+	if (typeof value !== 'object' || value === null) {
+		return false;
+	}
+	const type = Array.isArray(value) ? 'array' : 'object';
 	const example = [slot, ...box.slots].map(({ node }) => valueNode(node)).find(node => node.type === type && node.children!.length > 0);
-	return !!example && countBreaks(text, example.offset, example.offset + example.length) === 0 && depth(value!) <= nodeDepth(example);
+	return !!example && countBreaks(text, example.offset, example.offset + example.length) === 0 && depth(value) <= nodeDepth(example);
 }
 
 function depth(value: Plain): number {
@@ -580,12 +587,21 @@ function print(value: Plain, style: Style, indent: string, multiline: boolean): 
 
 function remove(text: string, path: JSONPath): string {
 	const holder = nodeAt(parseTreeStrict(text), path.slice(0, -1))!;
-	const index = holder.children!.indexOf(childAt(holder, lastOf(path))!);
+	return removeFrom(text, holder, holder.children!.indexOf(childAt(holder, lastOf(path))!));
+}
+
+/**
+ * Removes a child, with its comments, from an object or array of the tree.
+ * @param asModify `modify` has two habits of its own: an object that becomes empty stays on two lines, and the last
+ * value never has a comma, even if the text uses it.
+ */
+export function removeFrom(text: string, holder: Node, index: number, asModify = false): string {
 	const box = readBox(text, holder);
 	const slot = box.slots[index];
 	const previous: Slot | undefined = box.slots[index - 1];
 	if (box.slots.length === 1 && !box.hasOwnComments) {
-		return splice(text, holder.offset + 1, box.close, '');
+		const lastLine = asModify && holder.type === 'object' && /(\r\n|\r|\n)[ \t]*$/.exec(text.substring(slot.end, box.close));
+		return splice(text, holder.offset + 1, box.close, lastLine ? lastLine[0] : '');
 	}
 
 	const from = skipBlanksBack(text, slot.start);
@@ -613,7 +629,7 @@ function remove(text: string, path: JSONPath): string {
 	}
 
 	let before = text.substring(0, from);
-	if (index === box.slots.length - 1 && slot.comma < 0 && previous) {
+	if (index === box.slots.length - 1 && (slot.comma < 0 || asModify) && previous) {
 		before = splice(before, previous.comma, previous.comma + 1, ''); // it had a comma only because of the one that goes away
 	}
 	return before + gap + text.substring(to);

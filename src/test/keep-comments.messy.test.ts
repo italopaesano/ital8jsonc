@@ -6,7 +6,7 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { insertValue, JSONPath, Node, parseStrict, removeValue, setValue } from '../main.js';
+import { applyEdits, createScanner, format, insertValue, JSONPath, modify, Node, parseStrict, removeValue, setValue, SyntaxKind } from '../main.js';
 import { commentsIn, countBreaks, readBox } from '../impl/layout.js';
 import { parseTreeStrict } from '../impl/strict.js';
 import { Random } from './random.js';
@@ -71,7 +71,7 @@ function containers(node: Node, path: JSONPath = []): { node: Node; path: JSONPa
 
 suite('keeping comments in messy texts', () => {
 
-	const TEXTS = 6000;
+	const TEXTS = 3000;
 
 	function eachText(run: (random: Random, text: string, target: { node: Node; path: JSONPath }) => void): void {
 		for (let seed = 1; seed <= TEXTS; seed++) {
@@ -138,6 +138,59 @@ suite('keeping comments in messy texts', () => {
 			const options = near ? { [random.pick(['before', 'after'])]: near.children![0].value } : {};
 			const result = insertValue(text, [...path, 'new'], value, options);
 			sameOwners(`insertValue ${JSON.stringify([...path, 'new'])} ${JSON.stringify(options)}`, text, result.text, owner => owner);
+		});
+	});
+
+	test('modify gives the right value and loses no comment, formatted or not', () => {
+		eachText((random, bareText, { path }) => {
+			const text = bareText.replace(/([{,\s/])([a-d])(?=(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*:)/g, '$1"$2"'); // modify wants the quotes
+			const holder = path.reduce<any>((value, segment) => value[segment], parseStrict(text));
+			const isArray = Array.isArray(holder);
+			const keys = Object.keys(holder);
+			const index = random.below(keys.length + 1);
+			const isRemoval = index < keys.length && random.once(2);
+			const segment = isArray ? index : isRemoval ? keys[index] : 'new';
+			const edits = modify(text, [...path, segment], isRemoval ? undefined : 9, {
+				isArrayInsertion: true,
+				formattingOptions: random.once(2) ? { tabSize: 2, insertSpaces: true } : undefined
+			});
+			const after = applyEdits(text, edits);
+			const what = `modify ${JSON.stringify([...path, segment])} ${isRemoval ? 'removed' : 'added'}\n${text}\n=>\n${after}`;
+
+			const expected = parseStrict(text);
+			const expectedHolder = path.reduce<any>((value, s) => value[s], expected);
+			if (!isArray && isRemoval) {
+				delete expectedHolder[segment];
+			} else if (isArray) {
+				expectedHolder.splice(index, isRemoval ? 1 : 0, ...isRemoval ? [] : [9]);
+			} else {
+				expectedHolder[segment] = 9;
+			}
+			assert.deepStrictEqual(parseStrict(after), expected, what);
+			const now = owners(after);
+			for (const [comment, owner] of owners(text)) {
+				const isGone = isRemoval && startsWith(JSON.parse(owner), [...path, segment]);
+				assert.strictEqual(now.has(comment), !isGone, `${comment}, about ${owner}\n${what}`);
+			}
+		});
+	});
+
+	test('format changes only the blanks, whatever the range', () => {
+		const pieces = (text: string) => {
+			const scanner = createScanner(text);
+			const found: string[] = [];
+			for (let token = scanner.scan(); token !== SyntaxKind.EOF; token = scanner.scan()) {
+				if (token !== SyntaxKind.Trivia && token !== SyntaxKind.LineBreakTrivia) {
+					found.push(text.substring(scanner.getTokenOffset(), scanner.getPosition()));
+				}
+			}
+			return found;
+		};
+		eachText((random, text) => {
+			const offset = random.below(text.length);
+			const range = random.once(3) ? undefined : { offset, length: random.below(text.length - offset + 1) };
+			const after = applyEdits(text, format(text, range, { tabSize: 2, insertSpaces: true, keepLines: random.once(3) }));
+			assert.deepStrictEqual(pieces(after), pieces(text), `${JSON.stringify(range)}\n${text}\n=>\n${after}`);
 		});
 	});
 

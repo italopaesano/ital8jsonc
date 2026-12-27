@@ -135,6 +135,10 @@ API
 
 These are the functions that come from `jsonc-parser`.
 
+`modify` follows the same rules about comments when it adds or removes something. It has two habits of its own: an object
+that becomes empty stays on two lines, and removing the last value also removes the last comma. When it *changes* an object
+or an array it writes it all again, without the comments inside: use `setValue` to keep them.
+
 ### Scanner:
 ```typescript
 

@@ -18,10 +18,7 @@ export function format(documentText: string, range: Range | undefined, options: 
 		rangeStart = range.offset;
 		rangeEnd = rangeStart + range.length;
 
-		formatTextStart = rangeStart;
-		while (formatTextStart > 0 && !isEOL(documentText, formatTextStart - 1)) {
-			formatTextStart--;
-		}
+		formatTextStart = lineStartOutsideComments(documentText, rangeStart);
 		let endOffset = rangeEnd;
 		while (endOffset < documentText.length && !isEOL(documentText, endOffset)) {
 			endOffset++;
@@ -215,6 +212,30 @@ export function format(documentText: string, range: Range | undefined, options: 
 		firstToken = secondToken;
 	}
 	return editOperations;
+}
+
+/**
+ * The start of the line that contains the offset or, if that is inside a comment on several lines, of the line where
+ * the comment starts: read from the middle, the rest of a comment would look like code.
+ */
+function lineStartOutsideComments(text: string, offset: number): number {
+	let start = offset;
+	const scanner = createScanner(text);
+	let commentStart = -1;
+	do {
+		start = commentStart >= 0 ? commentStart : start;
+		commentStart = -1;
+		while (start > 0 && !isEOL(text, start - 1)) {
+			start--;
+		}
+		scanner.setPosition(0);
+		while (scanner.getPosition() < start) {
+			if (scanner.scan() === SyntaxKind.BlockCommentTrivia && scanner.getPosition() > start) {
+				commentStart = scanner.getTokenOffset();
+			}
+		}
+	} while (commentStart >= 0);
+	return start;
 }
 
 function repeat(s: string, count: number): string {

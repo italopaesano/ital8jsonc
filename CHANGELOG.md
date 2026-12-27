@@ -6,6 +6,15 @@
 - new functions that change a text and keep its comments: `setValue`, `insertValue`, `removeValue`, `renameKey`.
 - new function `parseStrict`: it throws on a broken text, instead of giving back a part of it.
 - new option `ParseOptions.allowUnquotedKeys`: accepts `{ port: 8080 }`. Off by default.
+- `modify` keeps the comments of properties and array elements when it adds or removes one, and no longer gives a broken
+  text when it removes the only property, or one that is followed by the bracket on the same line.
+- `format` no longer breaks a comment on several lines when the range starts inside it.
+- fixes from pull requests that are waiting in `jsonc-parser`, with thanks to their authors:
+  - 133 (RKS), 147 (Pharex38) and 166 (Ath404): comments and commas around a removed or added property;
+  - 139 (Jake Wang): removing an array element that does not exist is an error, and no longer removes another one;
+  - 145 (Alexander G Ammann): with a key written twice, `modify` changes the one that `parse` reads;
+  - 148 (Pharex38): `stripComments` with a replacement character keeps the offsets;
+  - 153 (Federico Brancasi): removing something inside an object that does not exist changes nothing, and does not throw.
 - the package works with both `require` and `import`.
 - requires Node.js 22 or later.
 

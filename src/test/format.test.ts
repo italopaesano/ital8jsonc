@@ -7,7 +7,7 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import * as Formatter from '../impl/format.js';
-import { Range } from '../main.js';
+import { applyEdits, Range } from '../main.js';
 
 suite('JSON - formatter', () => {
 
@@ -731,5 +731,13 @@ suite('JSON - formatter', () => {
 		].join('\n');
 
 		format(content, expected, true, false, true);
+	});
+
+	test('a range that starts inside a comment on several lines does not break it', () => {
+		const content = '{}/* a\n *//* b\n */';
+		assert.strictEqual(applyEdits(content, Formatter.format(content, { offset: 8, length: 9 }, { tabSize: 2, insertSpaces: true })), '{}/* a\n */ /* b\n */');
+		const settings = '{\n  /* "old": 1,\n     "it\'s */ "a":1,\n  "b":2\n}';
+		assert.strictEqual(applyEdits(settings, Formatter.format(settings, { offset: settings.indexOf('"a"'), length: 5 }, { tabSize: 2, insertSpaces: true })),
+			settings.replace('"a":1', '"a": 1'));
 	});
 });

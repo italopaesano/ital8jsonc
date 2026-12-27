@@ -362,4 +362,54 @@ suite('JSON - edits', () => {
 		let edits = modify(content, ['foo', 'foo2'], 'bar', options);
 		assertEdit(content, edits, '{\n  "foo": {\n    "foo2": "bar"\n  }\n}');
 	});
+
+	// From here on: problems found in ital8jsonc after taking in the pull requests above.
+
+	function both(content: string, path: (string | number)[], value: any, formatted: string, unformatted: string, more: ModificationOptions = {}): void {
+		assert.strictEqual(applyEdits(content, modify(content, path, value, { ...options, ...more })), formatted);
+		assert.strictEqual(applyEdits(content, modify(content, path, value, more)), unformatted);
+	}
+
+	test('the closing bracket does not end up in the comment of the previous value', () => {
+		both('{\n  "a": 1, // keep\n  "b": 2}', ['b'], undefined, '{\n  "a": 1 // keep\n}', '{\n  "a": 1 // keep\n}');
+		both('[\n  1, // keep\n  2]', [1], undefined, '[\n  1 // keep\n]', '[\n  1 // keep\n]');
+	});
+
+	test('the whole lines that change are formatted, not only the changed characters', () => {
+		both('{\n  "a":1,"b":2, // keep\n  "c":3\n}', ['c'], undefined, '{\n  "a": 1,\n  "b": 2 // keep\n}', '{\n  "a":1,"b":2 // keep\n}');
+	});
+
+	test('a comma on another line is removed with its only property', () => {
+		both('{\n  "a": 1 // bye\n  ,\n}', ['a'], undefined, '{\n}', '{\n}');
+	});
+
+	test('the comments of array elements stay with them, as those of properties', () => {
+		both('[\n  1, // one\n  2 // two\n]', [1], undefined, '[\n  1 // one\n]', '[\n  1 // one\n]');
+		both('[\n  1, // one\n  2 // two\n]', [0], undefined, '[\n  2 // two\n]', '[\n  2 // two\n]');
+		both('[\n  1, // one\n  2 // two\n]', [-1], 3, '[\n  1, // one\n  2, // two\n  3\n]', '[\n  1, // one\n  2, // two\n  3\n]');
+		both('[\n  1, // one\n  2 // two\n]', [1], 3, '[\n  1, // one\n  3,\n  2 // two\n]', '[\n  1, // one\n  3,\n  2 // two\n]', { isArrayInsertion: true });
+		both('[\n  // about one\n  1\n]', [0], 0, '[\n  0,\n  // about one\n  1\n]', '[\n  0,\n  // about one\n  1\n]', { isArrayInsertion: true });
+	});
+
+	test('the comment beside the bracket stays there', () => {
+		both('{ // all\n}', ['a'], 1, '{ // all\n  "a": 1\n}', '{ // all\n  "a": 1\n}');
+		both('{ // all\n  "a": 1\n}', ['b'], 2, '{ // all\n  "b": 2,\n  "a": 1\n}', '{ // all\n  "b": 2,\n  "a": 1\n}', { getInsertionIndex: () => 0 });
+	});
+
+	test('an error somewhere else in the text does not matter', () => {
+		const broken = '{\n  "x": { "y": tru },\n  "a": 1 // one\n}';
+		both(broken, ['b'], 2, broken.replace('1 // one', '1, // one\n  "b": 2'), broken.replace('1 // one', '1, // one\n  "b": 2'));
+	});
+
+	test('an error right there: it does what it can, and does not throw', () => {
+		const cases: [string, (string | number)[], any, string][] = [
+			['{"a": 1 "b": 2}', ['b'], undefined, '{"a": 1}'],
+			['{"a": 1 "b": 2}', ['c'], 3, '{"a": 1 "b": 2,"c": 3}'],
+			['{"a": [1', ['a', -1], 2, '{"a": [1,2'],
+		];
+		for (const [content, path, value, expected] of cases) {
+			assert.strictEqual(applyEdits(content, modify(content, path, value, {})), expected);
+		}
+		assert.doesNotThrow(() => modify('{"": :}', ['a', 'b', 0], 9, options)); // a property without its value
+	});
 });
