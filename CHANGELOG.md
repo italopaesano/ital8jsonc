@@ -3,6 +3,9 @@
 0.1.0, not released yet
 =================
 - first version of the fork, from `jsonc-parser` at commit `edc18ef` (after `4.0.0-next.2`).
+- new functions that change a text and keep its comments: `setValue`, `insertValue`, `removeValue`, `renameKey`.
+- new function `parseStrict`: it throws on a broken text, instead of giving back a part of it.
+- new option `ParseOptions.allowUnquotedKeys`: accepts `{ port: 8080 }`. Off by default.
 - the package works with both `require` and `import`.
 - requires Node.js 22 or later.
 

@@ -9,6 +9,7 @@ import * as edit from './impl/edit.js';
 import * as scanner from './impl/scanner.js';
 import * as parser from './impl/parser.js';
 import * as strict from './impl/strict.js';
+import * as keepComments from './impl/keep-comments.js';
 
 /**
  * Creates a JSON scanner on the given text.
@@ -473,3 +474,76 @@ export function modify(text: string, path: JSONPath, value: any, options: Modifi
 	}
 	return text;
 }
+
+/**
+ * The result of {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey}.
+ */
+export interface EditedText {
+	/**
+	 * The new text, or the same one if there was nothing to change.
+	 */
+	text: string;
+	changed: boolean;
+	/**
+	 * The comments that could not be kept, because the value they were in, or the element they were about, is no
+	 * longer there. The comments of what you remove go away with it, and are not listed.
+	 */
+	droppedComments: DroppedComment[];
+}
+
+export interface DroppedComment {
+	/**
+	 * Where the comment was, in the old text.
+	 */
+	path: JSONPath;
+	/**
+	 * The comment as it was written, with its `//`.
+	 */
+	text: string;
+}
+
+/**
+ * Where to put a new key. Without options it goes at the end of the object.
+ */
+export interface InsertionOptions {
+	/**
+	 * Before this key of the same object, and before its comments.
+	 */
+	before?: string;
+	/**
+	 * After this key of the same object.
+	 */
+	after?: string;
+}
+
+/**
+ * Sets a value and keeps the comments. Only what is different is written again: with a whole object or array as value,
+ * the parts that do not change keep their comments and their layout.
+ *
+ * @param text JSON with comments. If it is broken, a `SyntaxError` is thrown as in {@linkcode parseStrict}.
+ * @param path Keys and indexes, from the root. An empty path is the whole document. What does not exist is created;
+ * for an array the index can be, at most, the one after the last element.
+ * @param value Anything JSON can write.
+ * @param options Where to put the key, if it is new.
+ */
+export const setValue: (text: string, path: JSONPath, value: unknown, options?: InsertionOptions) => EditedText = keepComments.setValue;
+
+/**
+ * Inserts a value and keeps the comments. In an array, the last segment of the path is the index the new element will
+ * have, or -1 to add it at the end. In an object it is a key that must not exist yet.
+ */
+export const insertValue: (text: string, path: JSONPath, value: unknown, options?: InsertionOptions) => EditedText = keepComments.insertValue;
+
+/**
+ * Removes a key or an array element, together with its comments. If it does not exist, nothing changes.
+ */
+export const removeValue: (text: string, path: JSONPath) => EditedText = keepComments.removeValue;
+
+/**
+ * Renames a key, which stays in its place with its value and its comments. If it does not exist, nothing changes. If the
+ * object already has the new key, an error is thrown.
+ *
+ * @param path The path of the key with its old name.
+ * @param newKey The new name.
+ */
+export const renameKey: (text: string, path: JSONPath, newKey: string) => EditedText = keepComments.renameKey;
