@@ -1,23 +1,54 @@
 {
-  "name": "jsonc-parser",
-  "version": "4.0.0-next.2",
-  "description": "Scanner and parser for JSON with comments.",
+  "name": "ital8jsonc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read and edit JSON with comments. A fork of Microsoft's jsonc-parser.",
   "type": "module",
+  "main": "./lib/cjs/main.js",
+  "types": "./lib/cjs/main.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/esm/main.d.ts",
-      "import": "./lib/esm/main.js"
-    }
+      "import": {
+        "types": "./lib/esm/main.d.ts",
+        "default": "./lib/esm/main.js"
+      },
+      "require": {
+        "types": "./lib/cjs/main.d.ts",
+        "default": "./lib/cjs/main.js"
+      }
+    },
+    "./package.json": "./package.json"
   },
-  "types": "./lib/esm/main.d.ts",
-  "author": "Microsoft Corporation",
+  "files": [
+    "lib",
+    "!lib/**/test",
+    "!lib/**/*.map",
+    "!lib/*/impl/*.d.ts",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "json",
+    "jsonc",
+    "comments",
+    "parser",
+    "scanner",
+    "config",
+    "edit"
+  ],
+  "author": "Italo Paesano",
+  "contributors": [
+    "Microsoft Corporation"
+  ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/microsoft/node-jsonc-parser"
+    "url": "git+https://github.com/italopaesano/ital8jsonc.git"
   },
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/microsoft/node-jsonc-parser/issues"
+    "url": "https://github.com/italopaesano/ital8jsonc/issues"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "devDependencies": {
     "@types/node": "22.x",
@@ -28,12 +59,15 @@
     "typescript": "^5.8.3"
   },
   "scripts": {
-    "prepack": "npm run clean && npm run compile && npm run test && npm run remove-sourcemap-refs",
-    "compile": "tsc -p ./src && npm run lint",
+    "prepack": "npm run clean && npm test && npm run remove-sourcemap-refs",
+    "compile": "npm run compile:esm && npm run compile:cjs",
+    "compile:esm": "tsc -p ./src",
+    "compile:cjs": "tsc -p ./src/tsconfig.cjs.json && node ./build/mark-cjs.cjs",
     "remove-sourcemap-refs": "node ./build/remove-sourcemap-refs.cjs",
     "clean": "rimraf lib",
     "watch": "tsc -w -p ./src",
-    "test": "npm run compile && node --enable-source-maps --test ./lib/esm/test/*.test.js",
-    "lint": "eslint src/**/*.ts"
+    "test": "npm run compile && npm run lint && node --enable-source-maps --test \"./lib/esm/test/*.test.js\" \"./lib/cjs/test/*.test.js\"",
+    "test:package": "node ./build/check-package.cjs",
+    "lint": "eslint \"src/**/*.ts\""
   }
 }

@@ -1,3 +1,13 @@
+# ital8jsonc
+
+0.1.0, not released yet
+=================
+- first version of the fork, from `jsonc-parser` at commit `edc18ef` (after `4.0.0-next.2`).
+- the package works with both `require` and `import`.
+- requires Node.js 22 or later.
+
+# jsonc-parser, before the fork
+
 4.0.0-next.1 2026-03-04
 =================
 - package is now ESM-only.

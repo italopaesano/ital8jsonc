@@ -1,10 +1,22 @@
-# jsonc-parser
-Scanner and parser for JSON with comments.
+# ital8jsonc
 
-[![npm Package](https://img.shields.io/npm/v/jsonc-parser.svg?style=flat-square)](https://www.npmjs.org/package/jsonc-parser)
-[![NPM Downloads](https://img.shields.io/npm/dm/jsonc-parser.svg)](https://npmjs.org/package/jsonc-parser)
-[![Build Status](https://github.com/microsoft/node-jsonc-parser/workflows/Tests/badge.svg)](https://github.com/microsoft/node-jsonc-parser/actions/workflows/tests.yml)
+**Read and edit JSON with comments.** A fork of Microsoft's
+[`jsonc-parser`](https://github.com/microsoft/node-jsonc-parser), for the format that VS Code
+uses in its settings files.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
+> **Work in progress, not on npm yet.** Today this package does what `jsonc-parser` does.
+> The goal of the fork is to edit a file without losing its comments, or moving them to
+> another key: that part is still to be written.
+
+What is different from `jsonc-parser` so far:
+
+ - it works with both `require` and `import` (`jsonc-parser` 4 is ESM-only);
+ - it has the fixes made after `4.0.0-next.2`: a `__proto__` key in the text is a key like
+   any other, and no longer changes the prototype of the object you get.
+
+This project is not affiliated with Microsoft, nor endorsed by it.
 
 Why?
 ----
@@ -19,13 +31,14 @@ JSONC is JSON with JavaScript style comments. This node module provides a scanne
  - the *modify* API computes edits to insert, remove or replace a property or value in a JSON document.
  - the *applyEdits* API applies edits to a document.
 
-Installation
-------------
+Usage
+-----
 
-`jsonc-parser` is published as an ESM-only package.
+Requires Node.js 22 or later. The package has no dependencies.
 
-```
-npm install --save jsonc-parser
+```js
+import { parse } from 'ital8jsonc';           // ES modules
+const { parse } = require('ital8jsonc');      // CommonJS
 ```
 
 API
@@ -368,4 +381,7 @@ License
 
 (MIT License)
 
-Copyright 2018, Microsoft
+Copyright (c) Microsoft (`jsonc-parser`)
+Copyright (c) 2026 Italo Paesano
+
+See [LICENSE.md](./LICENSE.md).
