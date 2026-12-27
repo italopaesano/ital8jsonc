@@ -1,15 +1,36 @@
-on: [push]
+# Every push to main and every pull request: build, lint, tests in both module formats,
+# then the package as people will install it.
+#
+# macOS runs on one Node version only: on a private repository its minutes cost much more
+# than the others. Once the repository is public, minutes are free and it can have all three.
 
 name: Tests
 
-permissions: {}
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+  test:
+    name: Node ${{ matrix.node }}, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24, 26]
+        include:
+          - { os: macos-latest, node: 24 }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -18,8 +39,10 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.x
-      - name: Install root project dependencies
-        run: npm install
-      - name: Build and run tests
+          node-version: ${{ matrix.node }}
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build, lint and test
         run: npm test
+      - name: Check the package
+        run: npm run test:package
