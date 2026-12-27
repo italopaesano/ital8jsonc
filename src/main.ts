@@ -8,6 +8,7 @@ import * as formatter from './impl/format.js';
 import * as edit from './impl/edit.js';
 import * as scanner from './impl/scanner.js';
 import * as parser from './impl/parser.js';
+import * as strict from './impl/strict.js';
 
 /**
  * Creates a JSON scanner on the given text.
@@ -104,6 +105,14 @@ export const getLocation: (text: string, position: number) => Location = parser.
 export const parse: (text: string, errors?: ParseError[], options?: ParseOptions) => any = parser.parse;
 
 /**
+ * Parses the given text and returns the object the JSON content represents. Unlike {@linkcode parse}, it never returns
+ * the value of a broken text: on the first error it throws a `SyntaxError` with the position, see {@linkcode JsoncSyntaxError}.
+ *
+ * It accepts comments, trailing commas, keys without quotes and a leading byte order mark. Use `options` to accept less.
+ */
+export const parseStrict: (text: string, options?: ParseOptions) => any = strict.parseStrict;
+
+/**
  * Assigns `value` to `obj[key]`, preserving `__proto__` as an own data property without invoking the prototype setter.
  */
 export const setObjectProperty: (obj: Record<string, unknown>, key: string, value: unknown) => void = parser.setObjectProperty;
@@ -144,6 +153,19 @@ export const visit: (text: string, visitor: JSONVisitor, options?: ParseOptions)
  * of comments with a replaceCharacter
  */
 export const stripComments: (text: string, replaceCh?: string) => string = parser.stripComments;
+
+/**
+ * What {@linkcode parseStrict} throws: a `SyntaxError` that says where the text is broken.
+ */
+export interface JsoncSyntaxError extends SyntaxError {
+	/** The error, with the name that {@linkcode printParseErrorCode} gives to it. */
+	code: string;
+	/** Where the error starts, counted from 0. */
+	offset: number;
+	/** The same position as a line and a column, both counted from 1. */
+	line: number;
+	column: number;
+}
 
 export interface ParseError {
 	error: ParseErrorCode;
@@ -237,6 +259,10 @@ export interface Location {
 export interface ParseOptions {
 	disallowComments?: boolean;
 	allowTrailingComma?: boolean;
+	/**
+	 * Accepts object keys without quotes, when they are identifiers: `{ port: 3000 }`.
+	 */
+	allowUnquotedKeys?: boolean;
 	allowEmptyContent?: boolean;
 }
 
