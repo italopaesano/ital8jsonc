@@ -1,0 +1,2 @@
+# The tests need these files as they are, line breaks included.
+src/test/files/** -text

@@ -1,0 +1,13 @@
+{
+	"tabs": true,	// and Windows line breaks
+	"list": [
+		1,
+		2,	// two
+	],
+
+	/* a block
+	   on two lines */
+	"object": {
+		"key": "value"
+	},
+}

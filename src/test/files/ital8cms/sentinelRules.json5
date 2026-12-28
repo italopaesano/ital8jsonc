@@ -1,0 +1,451 @@
+// This file follows the JSON5 standard - comments and trailing commas are supported
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// sentinelRules — regole del filtro delle richieste
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// QUESTO SET NON BLOCCA NULLA. Tutte le regole sono `action: "monitor"`: matchano,
+// vengono registrate, e la richiesta prosegue. All'installazione sentinel è un
+// OSSERVATORIO, non un filtro.
+//
+// Non è timidezza: è che all'installazione non si sa ancora nulla del proprio
+// traffico. Queste regole non sono una blocklist, sono una TASSONOMIA — ognuna dà
+// un nome a una famiglia di richieste. Dopo qualche settimana il log non dirà
+// "4.312 richieste bloccate" ma la COMPOSIZIONE del traffico ostile: quali
+// famiglie, in che proporzione, da quante origini, con quali impronte.
+//
+// ─── COME SI PROMUOVE UNA REGOLA ──────────────────────────────────────────────
+//   1. guarda i contatori (data/ruleHits.json5): quanti hit, da quanti IP
+//   2. guarda `authenticatedHits`. È il semaforo: se è ZERO dopo settimane di
+//      traffico, la regola non ha mai toccato un utente vero e si può promuovere
+//      tranquillamente. Se è diverso da zero c'è un falso positivo che non hai
+//      ancora capito.
+//   3. cambia `action` in "block" e metti `mode: "enforce"` in pluginConfig.json5
+//   4. se qualcosa va storto: `npm run cli -- sentinel monitor` ferma
+//      l'enforcement a caldo SENZA perdere i dati che servono a capire cosa è
+//      andato storto.
+//
+// Il percorso non è obbligato: chi sa già cosa vuole può scrivere "block" subito.
+//
+// ─── SINTASSI ─────────────────────────────────────────────────────────────────
+// Ordine = priorità: FIRST-MATCH-WINS, si scorre dall'alto e la prima regola che
+// matcha decide. Le `allow` vanno in cima.
+//
+//   name         OBBLIGATORIO, univoco. È la chiave primaria: lega fra loro
+//                contatori, righe di log e azioni della GUI. Rinominarla azzera
+//                la storia della regola.
+//   category     per aggregare il log per famiglia invece che per singolo nome
+//   appliesTo    "anonymous" | "authenticated" | "any"
+//   action       allow | monitor | block | drop | decoy | redirect | throttle | tarpit
+//   match        condizioni; più foglie nello stesso oggetto = AND implicito.
+//                Combinatori: all / any / not.
+//   escalate     { rateLimiterRule } — alimenta il plugin rateLimiter, che con la
+//                sua escalation trasforma l'insistenza in un ban IP.
+//                Con { ban: true, banSeconds } blocca SUBITO invece di contare:
+//                si giustifica solo dove il primo evento è già la prova, cioè
+//                oggi soltanto sul token esca.
+//
+// Foglie: path, extension, method, userAgent, header, query, ip, authenticated,
+//         roleIds, fingerprint, fingerprintClass, canary, sessionAnomaly,
+//         reputation.
+// I path si scrivono SENZA globalPrefix: è il codice a TOGLIERLO dal path della
+// richiesta prima del confronto (lib/ruleMatcher.js).
+//
+// I prefissi NOSTRI — apiPrefix, pluginPagesPrefix, adminPrefix — si scrivono
+// invece come SEGNAPOSTI: {{api}}, {{pluginPages}}, {{admin}} (blocco qui sotto).
+// Sono VARIABILI di ital8Config.json5, e il segnaposto le segue da sé. Scritti a
+// mano come testo no: fino alla v3.30.0 `auth-surface-noise` diceva
+// "/api/adminUsers/login", e cambiare `apiPrefix` le faceva smettere di matchare
+// in silenzio. È la ragione per cui i segnaposti esistono.
+//
+// ⚠ CON `hideExtension` ATTIVO: le regole per `extension` non cambiano (una sonda
+// .php arriva sempre con l'estensione), ma una regola per `path` verso una pagina
+// interna deve coprire ENTRAMBE le forme — `/segreta` e `/segreta.ejs` — perché
+// con i clean URL il visitatore può chiedere l'una o l'altra.
+//
+// ─── ESENZIONI CHE NON TROVI QUI ──────────────────────────────────────────────
+// /.well-known/ (rinnovo dei certificati Let's Encrypt) è esente nel CORE, non
+// qui: dev'essere una precondizione, non una decisione cancellabile per
+// distrazione. Bloccarlo farebbe cadere l'HTTPS dopo 90 giorni, con una causa che
+// nessuno collegherebbe mai al plugin di sicurezza.
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  // ── Segnaposti di percorso ──────────────────────────────────────────
+  // I pattern possono usare {{admin}}, {{pluginPages}}, … al posto del
+  // prefisso concreto: il CMS lo risolve al caricamento leggendo le zone.
+  // Un segnaposto sconosciuto è un ERRORE, mai un letterale.
+  // Elenco completo e regole → docs/decisions/path-zones.it.md
+  // ────────────────────────────────────────────────────────────────────
+  //
+  // I path di TECNOLOGIE ALTRUI restano letterali, ed è giusto: /wp-admin,
+  // /phpmyadmin, /.env non sono zone di ital8cms e non seguono alcuna sua
+  // configurazione. I segnaposti servono ai percorsi NOSTRI.
+
+  schemaVersion: 1,
+
+  rules: [
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // WHITELIST — sempre in cima, con first-match-wins è qui che funziona
+    // ─────────────────────────────────────────────────────────────────────────
+    // DISATTIVATA DI DEFAULT, ed è una scelta ragionata.
+    //
+    // In produzione questa regola è utile: health check, cron e script di deploy
+    // arrivano dalla macchina stessa e non hanno niente da dire al filtro.
+    //
+    // Ma in SVILUPPO tutto il traffico è loopback. Con la regola attiva — e in
+    // cima, dove first-match-wins la rende sovrana — sentinel appena installato
+    // non osserverebbe nulla: si prova qualche URL strano, non compare niente nel
+    // log, e si conclude che il plugin è rotto. Per un plugin il cui unico
+    // compito iniziale è mostrarti il tuo traffico, è il peggior esordio
+    // possibile.
+    //
+    // Attivala quando vai in produzione, se il rumore dei controlli locali
+    // disturba.
+    {
+      name: "allow-loopback",
+      enabled: false,
+      category: "allow",
+      description: "Traffico dalla macchina stessa: health check, cron, script di deploy. Contato ma non registrato, per non seppellire gli eventi che contano. Disattivata di default: in sviluppo azzererebbe l'osservazione.",
+      action: "allow",
+      match: {
+        ip: ["127.0.0.0/8", "::1"],
+      },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // TOKEN ESCA — il segnale più certo che questo plugin sa produrre
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      name: "canary-token-used",
+      enabled: true,
+      category: "canary",
+      description:
+        "Qualcuno ha usato un token esca. I token esistono SOLO dentro il corpo di un decoy servito a un client specifico: nessun motore di ricerca li indicizza, nessun link ci porta, nessun utente li digita. Chi ne richiede uno ha letto il decoy e ha deciso di seguirlo. Non è un'inferenza come tutto il resto di questo file: è una certezza, e sta in cima perché non ha senso che un'altra regola la anticipi. Nota: la segnalazione (log + allerta) parte comunque, anche se questa regola viene cancellata o resta in monitor — è l'unico segnale del plugin che non dipende da una riga di questo file.",
+      action: "monitor",
+      match: {
+        canary: true,   // true = qualunque token; "known" = solo quelli ancora in registro
+      },
+      // Quando promuovi questa regola a "block", questo è l'unico posto del file
+      // in cui `ban: true` è difendibile: non c'è insistenza da accumulare,
+      // il primo evento è già la prova. Richiede il plugin rateLimiter attivo.
+      // escalate: { rateLimiterRule: "scanner", ban: true, banSeconds: 86400 },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SESSIONI AUTENTICATE
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      name: "session-hijack-signal",
+      enabled: true,
+      category: "session",
+      description:
+        "Una sessione autenticata ha smesso di assomigliare a sé stessa. Un cookie rubato funziona — chi lo presenta È l'utente, per il server — ma il ladro non eredita il client: la sessione era nata su un browser e a un certo punto arriva da uno script, oppure lo User-Agent cambia a metà. Sono i due segnali con meno falsi positivi: un browser non cambia User-Agent, e un cookie valido in mano a python-requests è già di per sé la descrizione di un problema. NON guarda l'indirizzo: cambia da solo passando da rete dati a WiFi, e la linea di base non si aggiorna mai, quindi marcherebbe la sessione fino al logout. Se ti serve, aggiungi \"ipChanged\" o \"networkChanged\" all'elenco.",
+      action: "monitor",
+      appliesTo: "authenticated",
+      match: {
+        sessionAnomaly: ["uaChanged", "scriptClient"],
+      },
+      // Promuovendo questa regola, ricorda che `authenticatedTraffic.mode` è il
+      // tetto: finché resta "monitor" nessuna regola agisce sugli autenticati,
+      // e i ruoli in `enforceExemptRoles` restano esenti in ogni caso.
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // FILE SENSIBILI
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      name: "sensitive-file-probe",
+      enabled: true,
+      category: "sensitive-file",
+      description: "Tentativi di leggere file di configurazione o segreti.  Nessun visitatore legittimo chiede .env o .git/config.",
+      action: "monitor",
+      match: {
+        any: [
+          { path: ["/.env", "/.env.*", "/.git/**", "/.svn/**", "/.hg/**"] },
+          { path: ["/.htaccess", "/.htpasswd", "/web.config", "/.npmrc", "/.aws/**"] },
+          { path: "regex:.*/id_(rsa|dsa|ecdsa|ed25519)" },
+        ],
+      },
+    },
+
+    {
+      name: "backup-probe",
+      enabled: true,
+      category: "sensitive-file",
+      description: "Ricerca di dump e backup lasciati sul server.  Nota: analytics ESCLUDE queste estensioni dal tracking, quindi  senza questa regola il tentativo non comparirebbe da nessuna parte.  ATTENZIONE PRIMA DI PROMUOVERLA: se il tuo sito distribuisce archivi  (manuali .tar.gz, allegati .rar) questa regola li intercetta tutti —  l'estensione è l'ultima, quindi /download/manuale.tar.gz matcha su \"gz\".  Guarda i percorsi nel log prima di passarla a block.",
+      action: "monitor",
+      match: {
+        extension: ["sql", "bak", "old", "swp", "dump", "tar", "gz", "tgz", "rar", "7z"],
+      },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SONDE VERSO ALTRI CMS
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      name: "php-probe",
+      enabled: true,
+      category: "cms-probe",
+      description: "Qualsiasi richiesta a un file .php. ital8cms non esegue PHP:  il segnale è puro, non esiste il caso legittimo.  È la prima regola da promuovere a block su quasi ogni installazione.",
+      action: "monitor",
+      match: {
+        extension: ["php", "php3", "php4", "php5", "php7", "phtml"],
+      },
+    },
+
+    {
+      name: "foreign-cms-probe",
+      enabled: true,
+      category: "cms-probe",
+      description: "Percorsi caratteristici di WordPress, Joomla, Drupal, TYPO3, Magento.",
+      action: "monitor",
+      match: {
+        any: [
+          { path: ["/wp-admin/**", "/wp-content/**", "/wp-includes/**", "/wp-login*", "/xmlrpc*"] },
+          { path: ["/administrator/**", "/joomla/**"] },
+          { path: ["/user/login", "/sites/default/**", "/core/install*"] },
+          { path: ["/typo3/**", "/downloader/**", "/magento_version"] },
+        ],
+      },
+    },
+
+    {
+      name: "db-admin-probe",
+      enabled: true,
+      category: "cms-probe",
+      description: "Pannelli di amministrazione database esposti per errore.",
+      action: "monitor",
+      match: {
+        path: ["/phpmyadmin/**", "/phpMyAdmin/**", "/pma/**", "/adminer*", "/mysql/**", "/dbadmin/**"],
+      },
+    },
+
+    {
+      name: "shell-probe",
+      enabled: true,
+      category: "scanner",
+      description: "Nomi di webshell noti: chi li cerca sta verificando se il server  è già stato compromesso da qualcun altro.  Il nome NON basta: serve anche un'estensione eseguibile. Prima il pattern  si fermava al punto, e intercettava /js/shell.js e /assets/cmd.css —  falsi positivi che il semaforo della promozione non può cogliere, perché  un asset chiesto da visitatori anonimi lascia authenticatedHits a zero:  la regola sembrava la più sicura da promuovere proprio mentre rompeva una  pagina pubblica. Una webshell caricata con un'estensione innocua sfugge a  questa regola, ma quel caso lo copre backup-probe (.bak, .old, .swp).",
+      action: "monitor",
+      match: {
+        path: "regex:.*/(c99|r57|wso|b374k|shell|cmd|backdoor|webshell)\\.(php|php3|php4|php5|php7|phtml|asp|aspx|jsp|cgi|pl)",
+      },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ANOMALIE DI PROTOCOLLO
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      name: "anomalous-method",
+      enabled: true,
+      category: "anomalous-method",
+      description: "Metodi HTTP che questo sito non usa. TRACE e TRACK servono a  tentativi di cross-site tracing, PROPFIND a scoprire WebDAV.",
+      action: "monitor",
+      match: {
+        method: ["TRACE", "TRACK", "DEBUG", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK"],
+      },
+    },
+
+    {
+      name: "traversal-attempt",
+      enabled: true,
+      category: "traversal",
+      description: "Sequenze di risalita nella QUERYSTRING. Il path è già coperto dal  gate canonico del core (400 su path non canonici), la querystring no.",
+      action: "monitor",
+      match: {
+        query: "regex:(\\.\\./|\\.\\.%2f|%2e%2e[/%]|/etc/passwd|c:\\\\windows)",
+      },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ANOMALIE DEL CLIENT
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      name: "ua-absent",
+      enabled: true,
+      category: "ua-anomaly",
+      description: "Nessun header User-Agent. Nessun browser lo omette.  Attenzione: alcuni monitoraggi e script interni sì — guarda i dati  prima di promuovere, e semmai mettili in allow-loopback.",
+      action: "monitor",
+      match: {
+        userAgent: "empty",
+      },
+    },
+
+    {
+      name: "ua-fingerprint-mismatch",
+      enabled: true,
+      category: "ua-mismatch",
+      description:
+        "L'User-Agent dichiara un browser ma la FORMA degli header è quella di un  client script. Uno dei due mente, e sappiamo quale: l'UA è l'unico dei due  che si cambia con un flag (`curl -A ...`), mentre sembrare Chrome richiede  di replicarne ordine degli header, Accept, Sec-CH-UA... cioè di emularlo.  È il segnale singolo più affidabile del plugin: non chiede di decidere se  curl sia buono o cattivo (curl legittimo è ovunque), ma di accorgersi che  qualcuno sta FINGENDO di non essere curl.",
+      action: "monitor",
+      match: {
+        fingerprintClass: { coherent: false },
+      },
+    },
+
+    {
+      name: "auth-surface-noise",
+      enabled: true,
+      category: "scanner",
+      description:
+        "Richieste anonime agli endpoint di autenticazione con una forma di header  da client script. Un tentativo di login parte da un browser; questo no.  Candidata naturale a escalate verso rateLimiter una volta promossa.",
+      action: "monitor",
+      appliesTo: "anonymous",
+      match: {
+        all: [
+          { path: ["{{api}}/adminUsers/login", "{{api}}/adminUsers/logout", "{{pluginPages}}/adminUsers/**"] },
+          { fingerprintClass: { headerProfile: "minimal" } },
+        ],
+      },
+      // Attiva l'escalation solo quando promuovi la regola: finché è in monitor
+      // alimenterebbe rateLimiter senza che tu ne abbia visto i dati.
+      // escalate: { rateLimiterRule: "scanner" },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // CONTENUTO FITTIZIO E DIROTTAMENTO — esempi, non attivi
+    // ─────────────────────────────────────────────────────────────────────────
+    // Restano commentati perché non sono osservazione: agiscono. Il default di
+    // questo file non deve fare NIENTE a nessuno finché non hai guardato i tuoi
+    // dati. Copiane uno e togli i commenti quando sai cosa vuoi ottenere.
+    //
+    // ── decoy: rispondi con un contenuto falso invece che con un 404 ──────────
+    // Uno scanner che chiede /wp-login.php e riceve 404 impara «non è WordPress»
+    // e passa oltre: gli è costato zero. Se riceve un login WordPress credibile
+    // spende minuti a lanciarci contro exploit inutili — e nel suo database di
+    // bersagli questo sito finisce catalogato male.
+    //
+    // I file stanno in plugins/sentinel/decoys/default/ (forniti, sovrascritti
+    // dagli update) e in /data/sentinel/decoys/ (tuoi, mai toccati). Il secondo
+    // vince sul primo a parità di nome. Distribuiti: wp-login.html, phpinfo.html, env.txt, dir-listing.html.
+    //
+    // {
+    //   name: "wp-probe-decoy",
+    //   enabled: true,
+    //   category: "cms-probe",
+    //   description: "Finto login WordPress a chi cerca WordPress.",
+    //   action: "decoy",
+    //   appliesTo: "anonymous",
+    //   match: { path: ["/wp-login.php", "/wp-admin/**"] },
+    //   decoy: {
+    //     file: "wp-login.html",
+    //     status: 200,
+    //     // Gli header servono alla credibilità: uno scanner che li guarda prima
+    //     // del corpo smaschererebbe un finto PHP senza X-Powered-By.
+    //     headers: { "X-Powered-By": "PHP/7.4.33" },
+    //   },
+    // },
+    //
+    // ── redirect: manda la richiesta altrove ─────────────────────────────────
+    // Verso l'INTERNO è la forma tranquilla (una pagina di cortesia, la home).
+    // Verso l'ESTERNO serve l'host in custom.allowedRedirectHosts, e i redirect
+    // permanenti (301/308) sono vietati: restano nella cache del browser, e un
+    // falso positivo dirotterebbe un utente vero per mesi senza che riavviare
+    // ripari niente. Rimandare traffico a un terzo che non ha acconsentito
+    // resta comunque un abuso verso di lui: nei suoi log la sorgente sei tu.
+    //
+    // {
+    //   name: "sensitive-file-redirect",
+    //   enabled: true,
+    //   category: "sensitive-file",
+    //   description: "Chi cerca file di configurazione finisce sulla home.",
+    //   action: "redirect",
+    //   appliesTo: "anonymous",
+    //   match: { path: ["/.env", "/.git/**"] },
+    //   redirect: { to: "/", status: 302 },
+    // },
+    //
+    // ── drop: tronca la connessione senza rispondere (stile 444 di nginx) ────
+    // Il 404 di `block` è INDISTINGUIBILE da un URL mai esistito: è la sua
+    // qualità principale. `drop` rinuncia a quella qualità — una connessione
+    // azzerata si nota — in cambio di un costo maggiore per chi bussa, che resta
+    // in attesa fino al proprio timeout senza ricevere niente.
+    //
+    // ⚠ Dietro un reverse proxy NON funziona: il socket troncato è quello verso
+    // il proxy, che risponderebbe 502 al client — più rumoroso di un 404. Con
+    // `trustProxy: true` degrada da sé al blocco, e il validatore lo avvisa.
+    //
+    // {
+    //   name: "scanner-drop",
+    //   enabled: true,
+    //   category: "scanner",
+    //   description: "Nessuna risposta a chi è già stato riconosciuto ostile.",
+    //   action: "drop",
+    //   appliesTo: "anonymous",
+    //   match: { all: [{ extension: ["php"] }, { fingerprintClass: { coherent: false } }] },
+    // },
+    //
+    // ── reputazione: agisci su ciò che il censimento ha già visto ───────────
+    // Il censimento accumula da mesi. La foglia `reputation` trasforma quella
+    // storia in una condizione:
+    //   burst    impronta mai vista prima e già a raffica
+    //   suspect  quota di blocchi oltre custom.reputation.suspectShare
+    //   bad      quota di blocchi oltre custom.reputation.badShare
+    //
+    // ⚠ UN'IMPRONTA NON È UNA PERSONA, è una FAMIGLIA di client: "Chrome 120 su
+    // Linux" è la stessa per tutti quelli che usano quel browser. Le impronte da
+    // browser vero sono perciò PROTETTE dal giudizio
+    // (`protectBrowserFingerprints`), e chi emula bene un browser è immune alla
+    // reputazione. È il prezzo giusto: meglio perdere l'attaccante capace che
+    // chiudere fuori tutti gli utenti di un browser.
+    //
+    // ⚠ L'impronta la controlla chi bussa: randomizzando gli header ne ha una
+    // nuova a ogni richiesta. Questa è una vittoria facile contro lo scanner
+    // pigro, non una difesa da un avversario determinato — che però, provandoci,
+    // fa scattare l'allerta sul tasso di sfratto del censimento.
+    //
+    // {
+    //   name: "known-bad-fingerprint",
+    //   enabled: true,
+    //   category: "reputation",
+    //   description: "Impronta che nel nostro censimento ha una storia di blocchi.",
+    //   action: "block",
+    //   appliesTo: "anonymous",
+    //   match: { reputation: ["bad"] },
+    // },
+    //
+    // ── filtro d'AUDIENCE, non confine di sicurezza ─────────────────────────
+    // Lo scenario "sito riservato a un solo ecosistema" si scrive con
+    // `fingerprintClass`, ma va capito per quello che è: l'OS dichiarato si
+    // falsifica in un secondo, quindi questa non tiene fuori nessuno che non
+    // voglia esserlo. Serve a orientare un pubblico, non a difendersi.
+    //
+    // Tienila in "monitor" per settimane prima di promuoverla: il numero che
+    // conta è quanti visitatori REALI verrebbero esclusi, e lo si sa solo
+    // guardando i contatori.
+    //
+    // {
+    //   name: "solo-ecosistema-linux",
+    //   enabled: true,
+    //   category: "audience",
+    //   description: "Sito destinato al solo mondo Linux. FILTRO D'AUDIENCE: l'OS dichiarato è falsificabile, non è un confine di sicurezza.",
+    //   action: "monitor",
+    //   appliesTo: "anonymous",
+    //   match: { not: { fingerprintClass: { claimedOs: "linux" } } },
+    // },
+    //
+    // ── tarpit: risposta a goccia ───────────────────────────────────────────
+    // Uno scanner vale per la sua cadenza: un 404 gli costa millisecondi, una
+    // risposta che non finisce mai gli occupa un worker e un socket per decine
+    // di secondi. Dove il decoy gli avvelena i DATI, il tarpit gli consuma il
+    // TEMPO.
+    //
+    // ⚠ È un'arma puntata anche contro di noi: ogni connessione trattenuta è un
+    // socket e un timer NOSTRI. I tetti stanno in `custom.tarpit`
+    // (`maxConcurrent`, `maxSeconds`); oltre il tetto la richiesta degrada al
+    // 404 comune invece di accodarsi. `seconds` qui è una richiesta, mai un
+    // modo di superare `maxSeconds`.
+    //
+    // {
+    //   name: "scanner-tarpit",
+    //   enabled: true,
+    //   category: "scanner",
+    //   description: "Trattiene chi insiste, per rallentargli la scansione.",
+    //   action: "tarpit",
+    //   appliesTo: "anonymous",
+    //   match: { path: ["/wp-admin/**", "/administrator/**"] },
+    //   tarpit: { seconds: 20 },
+    // },
+
+  ],
+}

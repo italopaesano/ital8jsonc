@@ -1,0 +1,10 @@
+{
+    "first": 1
+  , "second": { "a": 1 }  // beside
+  // about the third
+  , "third": [
+        "x"
+      , "y"
+    ]
+  , "fourth": null
+}

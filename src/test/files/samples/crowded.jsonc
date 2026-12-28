@@ -1,0 +1,9 @@
+/* before */ { /* open */ "a" /* k */ : /* v */ 1 /* 1 */ , /* b */ "b" : [ /* in */ ] // after b
+
+  , c /* no quotes */ : { d : [ 1 , 2 /* two */ , ] , } , "e"
+      :
+        "value on another line" , // e
+
+  "f": [ [ ] , [ [ 0 ] ] , { "g" : { } } ], "h": true, "i": false // last
+  // the end
+} // after
