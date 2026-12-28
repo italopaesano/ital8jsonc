@@ -8,6 +8,7 @@
 - new option `ParseOptions.allowUnquotedKeys`: accepts `{ port: 8080 }`. Off by default.
 - `modify` keeps the comments of properties and array elements when it adds or removes one, and no longer gives a broken
   text when it removes the only property, or one that is followed by the bracket on the same line.
+- `modify`, when it cannot add something, calls it by its name: it said "index" for a property, and "property" for an index.
 - `format` no longer breaks a comment on several lines when the range starts inside it.
 - fixes from pull requests that are waiting in `jsonc-parser`, with thanks to their authors:
   - 133 (RKS), 147 (Pharex38) and 166 (Ath404): comments and commas around a removed or added property;

@@ -282,7 +282,7 @@ function replaceArray(text: string, path: JSONPath, old: Plain[], value: Plain[]
 	const left = old.map((_, i) => i).filter(i => !found.has(i));
 	const isNew = (j: number) => !stays.has(j) && !moved.has(j);
 	const somethingNew = value.some((_, j) => isNew(j));
-	for (let j = 0, nextLeft = 0; j <= value.length; j++) {
+	for (let j = 0, nextLeft = 0; j < value.length; j++) {
 		// from here to the next element that stays
 		const news: number[] = [];
 		while (j < value.length && !stays.has(j)) {
@@ -506,8 +506,7 @@ export function addTo(text: string, root: Node, node: Node, place: Place, items:
 function fill(text: string, box: Box, style: Style, items: Item[]): string {
 	const { node, open, close } = box;
 	const item = node.parent && node.parent.type === 'property' ? node.parent : node;
-	const multiline = !node.parent || box.hasOwnComments || startsLine(text, item.offset) || countBreaks(text, open, close) > 0
-		|| items.some(({ needsLines }) => needsLines);
+	const multiline = !node.parent || box.hasOwnComments || startsLine(text, item.offset) || countBreaks(text, open, close) > 0;
 	const outer = indentAt(text, node.offset);
 	const indent = multiline ? outer + style.unit : outer;
 	const pieces = items.map(({ print }) => print(style, indent, multiline));
@@ -621,11 +620,9 @@ export function removeFrom(text: string, holder: Node, index: number, asModify =
 		gap = upToLastBreak(useAbove ? above : below) + afterLastBreak(below);
 	} else if (breaksBelow > 0) {
 		gap = below;
-	} else if (breaksAbove > 0) {
+	} else {
 		const joins = isLast && previous && previous.end === from && !previous.endsWithLineComment;
 		gap = joins ? below : isLast ? upToLastBreak(above) + indentAt(text, holder.offset) : above;
-	} else {
-		gap = isLast ? below : above;
 	}
 
 	let before = text.substring(0, from);

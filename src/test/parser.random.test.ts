@@ -7,7 +7,7 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import { createScanner, findNodeAtLocation, getLocation, getNodePath, JSONPath, JSONVisitor, Node, parseTree, Segment, SyntaxKind, visit } from '../main.js';
-import { Random } from './random.js';
+import { Random, rounds } from './random.js';
 
 // Properties that must hold for any text. They watch over the fixes taken from the pull requests of jsonc-parser, each of
 // which has its own examples in the other files.
@@ -17,7 +17,7 @@ suite('scanner, on random texts', () => {
 	const PIECES = ['\n', '\r\n', '\r', ' ', '\t', '1', '-2.5e3', '"x"', '"\\n"', ',', ':', '{', '}', '[', ']', '// c\n', '/* a\r\n b */', '/* c */', 'true', 'foo', '"open', '/* open'];
 
 	function eachText(run: (random: Random, text: string) => void): void {
-		for (let seed = 1; seed <= 5000; seed++) {
+		for (let seed = 1; seed <= rounds(5000); seed++) {
 			const random = new Random(seed * 7919);
 			run(random, random.list(14, () => random.pick(PIECES)).join(''));
 		}
@@ -88,7 +88,7 @@ suite('parser, on random texts', () => {
 	}
 
 	function eachText(run: (random: Random, text: string) => void): void {
-		for (let seed = 1; seed <= 3000; seed++) {
+		for (let seed = 1; seed <= rounds(3000); seed++) {
 			const random = new Random(seed * 104729);
 			run(random, json(random));
 		}
@@ -109,7 +109,7 @@ suite('parser, on random texts', () => {
 	test('matches agrees with a regular expression', () => {
 		// As always in jsonc-parser, the pattern is for the start of the path: ['a'] also matches ['a', 'b'].
 		const names: Segment[] = ['a', 'b', 0, 1];
-		for (let seed = 1; seed <= 20000; seed++) {
+		for (let seed = 1; seed <= rounds(20000); seed++) {
 			const random = new Random(seed * 15485863);
 			const path = random.list(5, () => random.pick(names));
 			const pattern = random.list(5, () => random.pick([...names, '*', '**', '**']));

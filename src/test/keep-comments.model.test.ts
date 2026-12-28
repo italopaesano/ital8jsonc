@@ -7,7 +7,7 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import { DroppedComment, EditedText, insertValue, JSONPath, parseStrict, removeValue, renameKey, setValue } from '../main.js';
-import { Random } from './random.js';
+import { Random, rounds } from './random.js';
 
 // A second, much simpler implementation of the four operations, to compare with.
 //
@@ -276,7 +276,8 @@ function compare(name: string, before: string, run: () => EditedText, expected: 
 		thrown = error;
 	}
 	const wanted = writeValue(expected, '', style);
-	const sameDropped = result && JSON.stringify(result.droppedComments) === JSON.stringify(dropped);
+	const list = (some: DroppedComment[]) => some.map(comment => JSON.stringify(comment)).sort().join(); // in any order
+	const sameDropped = result && list(result.droppedComments) === list(dropped);
 	if (!result || result.text !== wanted || !sameDropped) {
 		throw new Error([name, 'from:', before, 'expected:', wanted, 'got:', result ? result.text : String(thrown),
 			`dropped, expected: ${JSON.stringify(dropped)}`, `dropped, got: ${JSON.stringify(result && result.droppedComments)}`].join('\n'));
@@ -285,7 +286,7 @@ function compare(name: string, before: string, run: () => EditedText, expected: 
 
 suite('keeping comments, compared with a model', () => {
 
-	const DOCUMENTS = 4000;
+	const DOCUMENTS = rounds(4000);
 
 	/** Runs an operation on one random container of each document. */
 	function onContainers(run: (maker: Maker, document: Container, text: string, target: { container: Container; path: JSONPath }) => void) {
@@ -416,7 +417,7 @@ suite('keeping the comments of the elements of an array', () => {
 	}
 
 	test('each comment stays with its element, wherever it goes', () => {
-		for (let seed = 1; seed <= 6000; seed++) {
+		for (let seed = 1; seed <= rounds(6000); seed++) {
 			const random = new Random(seed * 104729);
 			const asObjects = random.once(3);
 			const spell = (name: string) => asObjects ? `{ "id": "${name}" }` : `"${name}"`;

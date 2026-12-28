@@ -144,7 +144,7 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 			throw new Error(`Can not ${value === void 0 ? 'remove' : (options.isArrayInsertion ? 'insert' : 'modify')} Array index ${insertIndex} as length is not sufficient`);
 		}
 	} else {
-		throw new Error(`Can not add ${typeof lastSegment !== 'number' ? 'index' : 'property'} to parent of type ${parent.type}`);
+		throw new Error(`Can not add ${typeof lastSegment === 'number' ? 'index' : 'property'} to parent of type ${parent.type}`);
 	}
 }
 

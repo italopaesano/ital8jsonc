@@ -399,6 +399,13 @@ suite('JSON - edits', () => {
 		both('[\n  // about one\n  1\n]', [0], 0, '[\n  0,\n  // about one\n  1\n]', '[\n  0,\n  // about one\n  1\n]', { isArrayInsertion: true });
 	});
 
+	test('an index after the last one adds an element, and what is on one line stays there', () => {
+		both('[\n  1 // one\n]', [1], 2, '[\n  1, // one\n  2\n]', '[\n  1, // one\n  2\n]');
+		assert.strictEqual(applyEdits('{ "a": 1 }', modify('{ "a": 1 }', ['b'], 2, {})), '{ "a": 1, "b": 2 }');
+		assert.strictEqual(applyEdits('[1, 2]', modify('[1, 2]', [-1], 3, {})), '[1, 2, 3]');
+		assert.strictEqual(applyEdits('[1, 2]', modify('[1, 2]', [0], 0, { isArrayInsertion: true })), '[0, 1, 2]');
+	});
+
 	test('the comment beside the bracket stays there', () => {
 		both('{ // all\n}', ['a'], 1, '{ // all\n  "a": 1\n}', '{ // all\n  "a": 1\n}');
 		both('{ // all\n  "a": 1\n}', ['b'], 2, '{ // all\n  "b": 2,\n  "a": 1\n}', '{ // all\n  "b": 2,\n  "a": 1\n}', { getInsertionIndex: () => 0 });
@@ -418,6 +425,55 @@ suite('JSON - edits', () => {
 		for (const [content, path, value, expected] of cases) {
 			assert.strictEqual(applyEdits(content, modify(content, path, value, {})), expected);
 		}
-		assert.doesNotThrow(() => modify('{"": :}', ['a', 'b', 0], 9, options)); // a property without its value
+		// a property without its value
+		assert.doesNotThrow(() => modify('{"": :}', ['a', 'b', 0], 9, options));
+		assert.doesNotThrow(() => modify('{\n  "": :,\n  "a": 1\n}', ['b'], { c: 9 }, options));
+	});
+
+	test('texts that are broken right where the change goes: as in jsonc-parser', () => {
+		const at = (index: number): ModificationOptions => ({ getInsertionIndex: () => index });
+		const insertion: ModificationOptions = { isArrayInsertion: true };
+		const cases: [string, (string | number)[], any, string, ModificationOptions?][] = [
+			['{"a": 1 "b": 2}', ['b'], undefined, '{"a": 1}'],
+			['{"a": 1 "b": 2}', ['a'], undefined, '{"b": 2}'],
+			['{"a": 1 "b": 2}', ['a'], 5, '{"a": 5 "b": 2}'],
+			['{"a": 1 "b": 2}', ['z'], undefined, '{"a": 1 "b": 2}'],
+			['{"a": 1 "b": 2}', ['z'], 3, '{"z": 3,"a": 1 "b": 2}', at(0)],
+			['{"a": 1 "b": 2}', ['z'], 3, '{"a": 1,"z": 3 "b": 2}', at(1)],
+			['{ x }', ['a'], 1, '{"a": 1 x }'],
+			['{ "a": 1 x }', ['a'], undefined, '{ x }'],
+			['[1 2]', [0], undefined, '[2]'],
+			['[1 2]', [1], undefined, '[1]'],
+			['[1 2 3]', [1], undefined, '[1 3]'],
+			['[1 x]', [0], undefined, '[]'],
+			['[1 2]', [-1], 3, '[1 2,3]'],
+			['[ x ]', [-1], 3, '[3 x ]'],
+			['[1 2]', [1], 9, '[1 9]'],
+			['[1 2]', [1], 9, '[1,9 2]', insertion],
+			['[1 2]', [0], 9, '[9,1 2]', insertion],
+			['[ x ]', [0], 9, '[9 x ]'],
+			['[1 2]', [7], 9, '[1 2,9]'],
+			['', ['a'], 1, '{"a":1}'],
+			['', ['a', 0], 1, '{"a":[1]}'],
+		];
+		for (const [content, path, value, expected, more] of cases) {
+			assert.deepStrictEqual([content, path, applyEdits(content, modify(content, path, value, more || {}))], [content, path, expected]);
+			assert.doesNotThrow(() => modify(content, path, value, { ...options, ...more }));
+		}
+	});
+
+	test('it says what cannot be done, and calls things by their name', () => {
+		assert.throws(() => modify('"x"', ['a'], 1, {}), { message: 'Can not add property to parent of type string' });
+		assert.throws(() => modify('[1]', ['a'], 1, {}), { message: 'Can not add property to parent of type array' });
+		assert.throws(() => modify('{"a":1}', [0], 1, {}), { message: 'Can not add index to parent of type object' });
+		assert.throws(() => modify('[1 2]', [7], undefined, {}), { message: 'Can not remove Array index 7 as length is not sufficient' });
+	});
+
+	test('applyEdits: any order, several in the same place, never one over the other', () => {
+		const insert = (offset: number, content: string): Edit => ({ offset, length: 0, content });
+		assert.strictEqual(applyEdits('abc', [insert(3, 'Z'), { offset: 1, length: 1, content: '' }, insert(0, 'X')]), 'XacZ');
+		assert.strictEqual(applyEdits('abc', [{ offset: 1, length: 1, content: 'B' }, insert(1, '-')]), 'a-Bc');
+		assert.strictEqual(applyEdits('abc', []), 'abc');
+		assert.throws(() => applyEdits('abc', [{ offset: 0, length: 2, content: '' }, { offset: 1, length: 1, content: '' }]), /Overlapping edit/);
 	});
 });

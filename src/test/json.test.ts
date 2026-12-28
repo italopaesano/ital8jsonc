@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import {
 	SyntaxKind, createScanner, parse, getLocation, Node, ParseError, parseTree, ParseErrorCode,
-	ParseOptions, Segment, findNodeAtLocation, getNodeValue, getNodePath, ScanError, visit, JSONVisitor, JSONPath, stripComments
+	ParseOptions, Segment, findNodeAtLocation, findNodeAtOffset, printParseErrorCode, getNodeValue, getNodePath, ScanError, visit, JSONVisitor, JSONPath, stripComments
 } from '../main.js';
 
 function assertKinds(text: string, ...kinds: SyntaxKind[]): void {
@@ -986,5 +986,44 @@ suite('JSON', () => {
 			scanner.scan();
 			assert.ok(Date.now() - started < 5000, `only ${i} of 20000 scanners in ${Date.now() - started} ms: each one is reading the whole text`);
 		}
+	});
+
+	test('findNodeAtOffset: inside, on the border and outside', () => {
+		const text = ' {"a": [1, 22], "b": null} ';
+		const root = parseTree(text)!;
+		const found = (offset: number, right = false) => {
+			const node = findNodeAtOffset(root, offset, right);
+			return node && text.substring(node.offset, node.offset + node.length);
+		};
+		assert.strictEqual(found(0), undefined);
+		assert.strictEqual(found(text.length - 1), undefined);
+		assert.strictEqual(found(text.length - 1, true), text.trim());
+		assert.strictEqual(found(text.indexOf('22')), '22');
+		assert.strictEqual(found(text.indexOf('22') + 2), '[1, 22]');
+		assert.strictEqual(found(text.indexOf('22') + 2, true), '22');
+		assert.strictEqual(found(text.indexOf('"a"') + 1), '"a"');
+		assert.strictEqual(found(text.indexOf(': [')), '"a": [1, 22]');
+		assert.strictEqual(found(text.indexOf(', "b"')), text.trim());
+	});
+
+	test('the names of the errors', () => {
+		const names = Array.from({ length: 16 }, (_, i) => printParseErrorCode(i + 1));
+		assert.strictEqual(new Set(names).size, 16);
+		assert.ok(names.every(name => /^[A-Z][A-Za-z]+$/.test(name)), names.join());
+		assert.strictEqual(printParseErrorCode(99 as any), '<unknown ParseErrorCode>');
+	});
+
+	test('an error thrown by a visitor is not hidden', () => {
+		assert.throws(() => visit('{"a": 1}', { onLiteralValue: () => { throw new Error('mine'); } }), /mine/);
+	});
+
+	test('findNodeAtLocation and getNodeValue: paths that lead nowhere', () => {
+		const root = parseTree('{"a": [1, {"b": 2}], "c": 3}')!;
+		for (const path of [['x'], ['a', 'b'], ['a', 5], ['a', -1], ['c', 'd'], ['c', 0], [0], ['a', 1, 'b', 'c']]) {
+			assert.strictEqual(findNodeAtLocation(root, path), undefined, JSON.stringify(path));
+		}
+		assert.strictEqual(findNodeAtLocation(root, []), root);
+		assert.strictEqual(getNodeValue(findNodeAtLocation(root, ['a', 1, 'b'])!), 2);
+		assert.strictEqual(getNodeValue(root.children![0]), undefined); // a property has no value of its own
 	});
 });
