@@ -5,7 +5,7 @@
 'use strict';
 
 import { Node, Segment, SyntaxKind } from '../main.js';
-import { blanksAtEnd, blanksAtStart, Box, CommaFirst, connect, countBreaks, firstLineEnd, hasComments, lastLineStart, lineIndent, openLine, Slot, Style } from './layout.js';
+import { blanksAtEnd, blanksAtStart, Box, CommaFirst, connect, countBreaks, firstLineEnd, hasComments, lastLineOutsideComments, lastLineStart, lineIndent, openLine, Slot, Style } from './layout.js';
 import { createScanner } from './scanner.js';
 import { depth, Plain, print, printKey } from './values.js';
 
@@ -85,35 +85,33 @@ function dropComma(slot: Slot): void {
  */
 function dropLeadingComma(slot: Slot): void {
 	const rest = slot.leadingComma.substring(1);
-	slot.leadingComma = '';
-	if (blanksAtStart(rest) < rest.length) {
-		slot.lead += withoutEmptyLines(rest.substring(blanksAtStart(rest))); // or they would become comments of nobody
-	} else if (countBreaks(rest) === 0 && openLine(slot.lead || slot.gap) !== undefined) {
-		if (slot.lead) {
-			slot.lead += ' ' + rest;
-		} else {
-			slot.gap += ' ' + rest;
-		}
+	const start = blanksAtStart(rest);
+	const isInColumn = countBreaks(rest, 0, start) === 0 && openLine(slot.lead || slot.gap) !== undefined;
+	const blanks = isInColumn ? ' ' + rest.substring(0, start) : '';
+	const comments = withoutEmptyLines(rest.substring(start)); // with them, they would become comments of nobody
+	if (slot.lead) {
+		slot.lead += blanks + comments;
+	} else {
+		slot.gap += blanks;
+		slot.lead = comments;
 	}
+	slot.leadingComma = '';
 }
 
 /**
- * Puts a slot on a line that starts with the comma. Its comments, if it has any above, are in the column of the values.
- * @param breaks What goes before: the end of the line above, and perhaps empty lines and comments of nobody.
+ * Puts a slot, that is on a line of its own, on a line that starts with the comma. The comments that it has above stay in
+ * the column of the values. Those on its line stay next to it, after the comma.
  */
-function giveLeadingComma(slot: Slot, { comma, indent }: CommaFirst, breaks: string, commentIndent: string): void {
+function giveLeadingComma(slot: Slot, { comma, indent }: CommaFirst): void {
 	dropComma(slot); // one that comes from another place may have it
-	slot.leadingComma = comma;
-	const ownLine = openLine(slot.lead);
-	if (ownLine !== undefined) {
-		slot.gap = breaks + commentIndent;
-		slot.lead = slot.lead.substring(0, slot.lead.length - ownLine.length) + indent;
+	const start = lastLineOutsideComments(slot.lead);
+	const onLine = slot.lead.substring(start);
+	slot.leadingComma = comma + onLine.substring(blanksAtStart(onLine));
+	if (start > 0) {
+		slot.lead = slot.lead.substring(0, start) + indent;
 	} else {
-		slot.gap = breaks + indent;
-		if (countBreaks(slot.lead) === 0) { // comments on the line of the value: they stay next to it
-			slot.leadingComma += slot.lead;
-			slot.lead = '';
-		}
+		slot.lead = '';
+		slot.gap = slot.gap.substring(0, lastLineStart(slot.gap)) + indent;
 	}
 }
 
@@ -175,10 +173,8 @@ export function removeSlot(box: Box, slot: Slot, asModify = false): void {
 	if (next && next.leadingComma && (!previous || previous.comma)) {
 		dropLeadingComma(next);
 	} else if (next && previous) {
-		if (previous.comma) {
-			// it is already there
-		} else if (!next.leadingComma) {
-			giveComma(previous, countBreaks(gap) > 0);
+		if (!previous.comma && !next.leadingComma) {
+			giveComma(previous, true); // the comma that is gone was at the start of a line
 		}
 	} else if (previous) {
 		if (!hadComma || asModify) {
@@ -248,7 +244,7 @@ function lineBreakBefore(text: string, lineStart: number): string {
 
 export function addSlots(box: Box, place: Place, items: Item[], style: Style): void {
 	joinLeftovers(place.slot && (place.side === 'before' ? place.slot : place.slot.next));
-	if (!place.slot || !box.first) {
+	if (!place.slot) {
 		fill(box, items, style);
 	} else if (place.side === 'before') {
 		addBefore(box, place.slot, items, style);
@@ -284,14 +280,12 @@ function addBefore(box: Box, slot: Slot, items: Item[], style: Style): void {
 	}
 	slot.gap = separator;
 	if (commaFirst && previous && slot.leadingComma) {
-		const breaks = slots[0].gap.substring(0, slots[0].gap.length - ownIndent!.length);
-		slots.forEach((added, i) => giveLeadingComma(added, commaFirst, i > 0 ? style.eol : breaks, indent));
+		slots.forEach(added => giveLeadingComma(added, commaFirst));
 		slot.gap = style.eol + ownIndent; // it already has its comma
 	} else if (commaFirst && !previous && !slot.comma) {
 		// the others start with their comma, and now the one that was the first does too
 		dropComma(slots[0]);
-		slots.slice(1).forEach(added => giveLeadingComma(added, commaFirst, style.eol, indent));
-		giveLeadingComma(slot, commaFirst, style.eol, indent);
+		[...slots.slice(1), slot].forEach(added => giveLeadingComma(added, commaFirst));
 	} else {
 		slots.forEach(added => giveComma(added, multiline));
 	}
@@ -315,7 +309,7 @@ function addAfter(box: Box, slot: Slot, items: Item[], style: Style): void {
 		added.gap = separator;
 		dropComma(added);
 		if (commaFirst) {
-			giveLeadingComma(added, commaFirst, style.eol, indent);
+			giveLeadingComma(added, commaFirst);
 		} else if (added !== last) {
 			giveComma(added, multiline);
 		}

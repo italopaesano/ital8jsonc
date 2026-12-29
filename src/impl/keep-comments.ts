@@ -5,8 +5,8 @@
 'use strict';
 
 import { DroppedComment, EditedText, InsertionOptions, Node, Segment } from '../main.js';
-import { editError, show } from './errors.js';
-import { Box, commentsIn, countBreaks, indentAt, lineStarts, readBox, readStyle, Slot, startsLine, Style, writeBox } from './layout.js';
+import { checkText, editError, show } from './errors.js';
+import { Box, commentsIn, countBreaks, Lines, readBox, readStyle, Slot, startsLine, Style, writeBox } from './layout.js';
 import { isIdentifier, setObjectProperty } from './parser.js';
 import { addSlots, Item, movedItem, newItem, newSlot, Place, removeSlot } from './pieces.js';
 import { bomLength, MAX_DEPTH, parseStrict, parseTreeStrict } from './strict.js';
@@ -25,32 +25,18 @@ class Change {
 	readonly comparison = new Comparison();
 	private readonly lost: { from: number; comment: DroppedComment }[] = [];
 	private knownStyle?: Style;
-	private lines?: number[];
+	readonly lines: Lines;
 
 	constructor(readonly text: string, readonly before: Plain) {
 		this.root = parseTreeStrict(text);
+		this.lines = new Lines(text);
 	}
 	get style(): Style {
-		return this.knownStyle = this.knownStyle || readStyle(this.text, this.root);
-	}
-	/** The blanks at the start of the line of a node. On one long line there can be thousands of them. */
-	indentOf(node: Node): string {
-		this.lines = this.lines || lineStarts(this.text);
-		let low = 0;
-		let high = this.lines.length;
-		while (high - low > 1) {
-			const middle = (low + high) >> 1;
-			if (this.lines[middle] <= node.offset) {
-				low = middle;
-			} else {
-				high = middle;
-			}
-		}
-		return indentAt(this.text, node.offset, this.lines[low]);
+		return this.knownStyle = this.knownStyle || readStyle(this.text, this.root, this.lines);
 	}
 	/** An object or an array, in pieces. */
 	open(node: Node): Box {
-		return readBox(this.text, node, this.indentOf(node));
+		return readBox(this.text, node, this.lines);
 	}
 	/** The whole text, with something else in the place of a node. */
 	with(node: Node, content: string): string {
@@ -203,6 +189,7 @@ export function renameKey(text: string, path: Path, newKey: string): EditedText 
  * @param expected Turns the value of the text into the one it must have after the change.
  */
 export function edited(text: string, run: (change: Change) => string, expected: (before: Plain) => Plain): EditedText {
+	checkText(text);
 	const bom = bomLength(text);
 	const body = text.substring(bom);
 	const before: Plain = parseStrict(body);
@@ -407,7 +394,7 @@ function replace(change: Change, { slot, node, value, path }: Task): string {
 	// What was on several lines stays so, and what was on one line too. A scalar says nothing: it depends on its place.
 	const wasOnLines = countBreaks(slot.value) > 0;
 	const wasOnOneLine = !!node.children && node.children.length > 0 && !wasOnLines;
-	return print(value, change.style, change.indentOf(node), wasOnLines || (isAlone && !wasOnOneLine));
+	return print(value, change.style, change.lines.indentAt(node.offset), wasOnLines || (isAlone && !wasOnOneLine));
 }
 
 function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainObject, path: Path, todo: Task[]): void {
@@ -430,8 +417,9 @@ function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainO
 		last = has(value, name) ? slot : last;
 	}
 
-	// New keys go after the one that comes before them in the new value. Those at the end go at the end, also if the text
-	// has another order: JavaScript puts the keys that are numbers before the others.
+	// New keys go after the one that comes before them in the new value, and in the place of those that go away there: they
+	// can be the same with another name. Those at the end go at the end, also if the text has another order: JavaScript puts
+	// the keys that are numbers before the others.
 	const keys = Object.keys(value);
 	let somethingNew = false;
 	for (let i = 0; i < keys.length; i++) {
@@ -441,10 +429,11 @@ function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainO
 		}
 		if (i > first) {
 			somethingNew = true;
-			const place: Place = first > 0
-				? { slot: i === keys.length ? last : slots.get(keys[first - 1]), side: 'after' }
-				: { slot: box.first, side: 'before' };
-			addSlots(box, place, keys.slice(first, i).map(key => newItem(key, value[key])), change.style);
+			let place = first === 0 ? undefined : i === keys.length ? last : slots.get(keys[first - 1]);
+			for (let slot = place ? place.next : box.first; slot && !has(value, slot.name!); slot = slot.next) {
+				place = slot;
+			}
+			addSlots(box, place ? { slot: place, side: 'after' } : { slot: box.first, side: 'before' }, keys.slice(first, i).map(key => newItem(key, value[key])), change.style);
 		}
 	}
 	for (const slot of box.slots) {
@@ -492,19 +481,12 @@ function rewriteArray(change: Change, box: Box, old: Plain[], value: Plain[], pa
 			j--;
 			added.push(items.get(j) || newItem(j, value[j]));
 		}
-		added.reverse();
-		const previous = j > 0 ? stays.get(j - 1)! : -1;
-		if (stays.size === 0 && added.length > 0) {
-			// nothing stays: the last of the old ones shows how to write the new ones
-			addSlots(box, { slot: box.slots[old.length - 1], side: 'after' }, added, change.style);
-			added.length = 0;
+		if (added.length > 0) {
+			addSlots(box, next > 0 ? { slot: box.slots[next - 1], side: 'after' } : { slot: box.first, side: 'before' }, added.reverse(), change.style);
 		}
-		// The first one first: without the last element, the one before loses its comma, and what is written after it.
+		const previous = j > 0 ? stays.get(j - 1)! : -1;
 		for (let i = previous + 1; i < next; i++) {
 			removeSlot(box, box.slots[i]);
-		}
-		if (added.length > 0) {
-			addSlots(box, previous >= 0 ? { slot: box.slots[previous], side: 'after' } : { slot: box.first, side: 'before' }, added, change.style);
 		}
 		next = previous;
 	}

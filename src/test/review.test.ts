@@ -5,6 +5,7 @@
 'use strict';
 
 import * as assert from 'node:assert';
+import { Buffer } from 'node:buffer';
 import * as process from 'node:process';
 import { suite, test } from 'node:test';
 import {
@@ -104,6 +105,76 @@ suite('review: repeated values in an array', () => {
 		}
 	});
 
+	/** The same, with a section now and then: it stays where it is, and shows who has been written again. */
+	const withSections = (values: unknown[], every = 2) => `[\n${values.map((value, i) => (i > 0 && i % every === 0 ? `\n  // section ${i}\n\n` : '')
+		+ `  // above ${i}\n  ${JSON.stringify(value)}${i < values.length - 1 ? ',' : ''} // beside ${i}`).join('\n')}\n]`;
+
+	test('less of the same: as removing the elements one at a time', () => {
+		let several = 0;
+		for (let seed = 1; seed <= rounds(1500); seed++) {
+			const random = new Random(seed * 1299709);
+			const old = Array.from({ length: 3 + random.below(5) }, () => random.below(3));
+			const next = old.filter(() => !random.once(3));
+			const text = withSections(old);
+			// among equal elements there can be more than one way to do it: any of them is good
+			const ways = new Set<string>();
+			for (let mask = 0; mask < 1 << old.length; mask++) {
+				if (JSON.stringify(old.filter((_, i) => !(mask & 1 << i))) === JSON.stringify(next)) {
+					ways.add(old.reduce((t, _, i) => mask & 1 << i ? removeValue(t, [i - old.filter((__, k) => k < i && mask & 1 << k).length]).text : t, text));
+				}
+			}
+			const result = setValue(text, [], next);
+			assert.ok(ways.has(result.text), `${JSON.stringify(old)} -> ${JSON.stringify(next)}\n${result.text}`);
+			assert.deepStrictEqual(result.droppedComments, []);
+			several += ways.size > 1 ? 1 : 0;
+		}
+		assert.ok(several > 100, `only ${several} with more than one way`);
+	});
+
+	test('more of the same: the old elements stay, with all that is around them', () => {
+		for (let seed = 1; seed <= rounds(1500); seed++) {
+			const random = new Random(seed * 1299721);
+			const old = Array.from({ length: 1 + random.below(6) }, () => random.below(3));
+			const next: unknown[] = [];
+			for (const value of old) {
+				next.push(...random.list(3, () => random.below(3)), value);
+			}
+			next.push(...random.list(3, () => random.below(3)));
+			const text = withSections(old);
+			const result = setValue(text, [], next);
+			// without the lines of the new ones, it is the same text: but for the commas
+			const lines = (some: string) => some.split('\n').map(line => line.replace(',', ''));
+			const left = lines(result.text);
+			const places = lines(text).map(line => /^ {2}\d$/.test(line) ? -1 : left.indexOf(line)).filter(place => place >= 0);
+			assert.deepStrictEqual(places.length, lines(text).length, `${JSON.stringify(old)} -> ${JSON.stringify(next)}\n${result.text}`);
+			assert.deepStrictEqual(comments(result.text).map(([comment]) => comment).sort(), comments(text).map(([comment]) => comment).sort());
+			assert.deepStrictEqual(result.droppedComments, []);
+		}
+	});
+
+	test('what has changed between two that stay is in its place, and so are its comments', () => {
+		const change = (old: unknown[], next: unknown[]) => {
+			const { text, droppedComments } = setValue(lined(old), [], next);
+			const beside = comments(text).filter(([comment]) => String(comment).startsWith('// beside')).map(([comment, i]) => [Number(String(comment).slice(10)), i]);
+			return { beside, dropped: droppedComments.map(({ path }) => path[0]).filter((_, i) => i % 2) };
+		};
+		// 1, 1 and 0 are the longest part in common. What is between them, and after them, has as many elements as before
+		assert.deepStrictEqual(change([0, 1, 'A', 1, 0, 0], [1, 'B', 1, 0, 1]), { beside: [[1, 0], [2, 1], [3, 2], [4, 3], [5, 4]], dropped: [0] });
+		// "v" is also at the end, now: its comments go there, and do not stay on what has taken its place
+		assert.deepStrictEqual(change(['v', 'N', 'q'], ['w', 'N', 'v', 'v']), { beside: [[1, 1], [0, 2]], dropped: [2] });
+		// the two "x" are still there: their comments do not go away to make place for those of 3 and 2
+		assert.deepStrictEqual(change([3, 2, null, 'x', 'x', 3, 1], ['x', 1, 'x', null]), { beside: [[3, 0], [6, 1], [4, 2], [2, 3]], dropped: [] });
+	});
+
+	test('in a list that is too long to compare each one with each other, only the middle is written again', () => {
+		const old = Array.from({ length: 6000 }, (_, i) => i * 7 % 3);
+		const next = [...old.slice(0, 2500), 1, 1, 2, 2, 0, 0, 1, ...old.slice(3500)];
+		const [before, after] = [withSections(old, 50), setValue(withSections(old, 50), [], next).text];
+		const [first, last] = [before.indexOf('// above 2500'), before.indexOf('// above 3501')];
+		assert.strictEqual(after.substring(0, first), before.substring(0, first));
+		assert.strictEqual(after.slice(last - before.length), before.slice(last - before.length));
+	});
+
 	test('no comment is ever in two places, or gone without being declared', () => {
 		for (let seed = 1; seed <= rounds(4000); seed++) {
 			const random = new Random(seed * 104729);
@@ -176,7 +247,7 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 		assert.strictEqual(setValue(text, [], { c: 3 }).text, '{\n  // first\n\n  // second\n\n  "c": 3 // c\n\n  // last\n}');
 		// the last comment of nobody is right before the bracket
 		assert.strictEqual(setValue('{ "a": 1,\n\n// first\n\n"b": 2, "c": 3 }', [], { a: 1 }).text, '{ "a": 1\n\n// first\n\n}');
-		assert.strictEqual(setValue('[1,\n\n// first\n\n2, 3 ]', [], [1, 4]).text, '[1, 4\n\n// first\n\n]');
+		assert.strictEqual(setValue('[1,\n\n// first\n\n2, 3 ]', [], [1, 4]).text, '[1,\n\n// first\n\n4 ]');
 	});
 
 	test('objects inside a long list', () => {
@@ -355,6 +426,12 @@ suite('review: commas at the start of the line', () => {
 suite('review: errors that a program can tell apart', () => {
 
 	const cases: [string, string, () => unknown][] = [
+		['InvalidText', 'TypeError', () => parseStrict(Buffer.from('{}') as any)],
+		['InvalidText', 'TypeError', () => setValue(Buffer.from('{}') as any, ['a'], 1)],
+		['InvalidText', 'TypeError', () => insertValue(undefined as any, ['a'], 1)],
+		['InvalidText', 'TypeError', () => removeValue(null as any, ['a'])],
+		['InvalidText', 'TypeError', () => renameKey({} as any, ['a'], 'b')],
+		['InvalidText', 'TypeError', () => parseStrict(Object.create(null))],
 		['InvalidPath', 'TypeError', () => setValue('{}', 'a' as any, 1)],
 		['InvalidPath', 'TypeError', () => setValue('[1]', [-1], 1)],
 		['InvalidPath', 'TypeError', () => removeValue('{}', [])],
@@ -396,8 +473,14 @@ suite('review: errors that a program can tell apart', () => {
 		}
 	});
 
+	test('bytes instead of a text: it says what to do', () => {
+		assert.throws(() => parseStrict(Buffer.from('{}') as any), { message: 'The text must be a string, not Buffer: a file must be read with its encoding, "utf8"' });
+		assert.throws(() => parseStrict(undefined as any), { message: 'The text must be a string, not undefined' });
+		assert.throws(() => setValue(5 as any, ['a'], 1), { message: 'The text must be a string, not 5' });
+	});
+
 	test('whatever is given, there is no error without a code', () => {
-		const texts = ['{}', '[]', '1', '{"a":{"b":[1,2]},"c":null}', '[[1],{"a":1}]', '{"a":1,"a":2}', '{"a":', '', '﻿{"a":1}'];
+		const texts: any[] = [undefined, 0, Buffer.from('{}'),'{}', '[]', '1', '{"a":{"b":[1,2]},"c":null}', '[[1],{"a":1}]', '{"a":1,"a":2}', '{"a":', '', '﻿{"a":1}'];
 		const paths: any[] = [[], ['a'], ['a', 'b'], ['a', 'b', 0], ['a', 'b', 9], [0], [0, 0], [5], [-1], ['a', -1], [''], ['__proto__'], ['constructor', 'prototype'], [null], 'a', undefined, {}];
 		const values: any[] = [1, null, undefined, NaN, {}, [], { a: [undefined] }, Symbol('x'), BigInt(1), new Date(NaN), new Map(), 'x', Object.create(null)];
 		const options: any[] = [undefined, {}, { before: 'a' }, { after: 'c' }, { before: 1 }, { x: 1 }, { before: undefined }];

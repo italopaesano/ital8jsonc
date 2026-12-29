@@ -108,7 +108,9 @@ delete config.debug;
 setValue(text, [], config).text;   // the rest is as it was, comments included
 ```
 
-The order of the keys is not a difference: those that are already in the text stay where they are.
+The order of the keys is not a difference: those that are already in the text stay where they are. A new key goes after the
+one that comes before it in the new value. If something goes away right there, it takes its place: it can be the same thing
+with another name.
 
 The other three, on this text:
 
@@ -151,6 +153,7 @@ for programs:
 
 | `code` | Type | When |
 |---|---|---|
+| `InvalidText` | `TypeError` | The text is not a string: for example, it is a file that was read without `'utf8'` |
 | `InvalidPath` | `TypeError` | The path is not made of keys and indexes, or it is empty where something is needed |
 | `InvalidValue` | `TypeError` | JSON cannot write the value: a function, `NaN`, a `Map`, an object that contains itself… |
 | `InvalidOptions` | `TypeError` | An option that does not exist, `before` and `after` together, or one of them in an array |

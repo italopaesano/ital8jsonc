@@ -6,7 +6,7 @@
 
 import { Edit, ParseError, Node, JSONPath, Segment, ModificationOptions } from '../main.js';
 import { format, isEOL } from './format.js';
-import { readBox, readStyle, writeBox } from './layout.js';
+import { Lines, readBox, readStyle, writeBox } from './layout.js';
 import { parseTree, findNodeAtLocation } from './parser.js';
 import { addSlots, Item, newSlot, Place, removeSlot } from './pieces.js';
 
@@ -182,7 +182,8 @@ function isSound(parent: Node, errors: ParseError[]): boolean {
 function changeChildren(text: string, root: Node, parent: Node, segment: Segment, value: any, options: ModificationOptions): string | undefined {
 	const children = parent.children!;
 	const count = children.length;
-	const box = () => readBox(text, parent);
+	const lines = new Lines(text);
+	const box = () => readBox(text, parent, lines);
 	const written = (changed: ReturnType<typeof box>) => text.substring(0, parent.offset) + writeBox(changed) + text.substring(parent.offset + parent.length);
 	const remove = (index: number) => {
 		const changed = box();
@@ -192,7 +193,7 @@ function changeChildren(text: string, root: Node, parent: Node, segment: Segment
 	const add = (index: number, side: Place['side'], key: string) => {
 		const changed = box();
 		const item: Item = { needsLines: false, build: () => newSlot(undefined, key, JSON.stringify(value)) };
-		addSlots(changed, { slot: changed.slots[index], side }, [item], readStyle(text, root));
+		addSlots(changed, { slot: changed.slots[index], side }, [item], readStyle(text, root, lines));
 		return written(changed);
 	};
 

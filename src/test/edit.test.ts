@@ -430,6 +430,15 @@ suite('JSON - edits', () => {
 		assert.doesNotThrow(() => modify('{\n  "": :,\n  "a": 1\n}', ['b'], { c: 9 }, options));
 	});
 
+	test('what becomes empty on one line stays there', () => {
+		for (const [content, path, expected] of [
+			['{ "a": 1 }', ['a'], '{}'], ['{"a":1}', ['a'], '{}'], ['[ 1 ]', [0], '[]'], ['{ "a": { "b": 1 } }', ['a', 'b'], '{ "a": {} }'],
+			['{\n  "a": 1\n}', ['a'], '{\n}'], ['[\n  1\n]', [0], '[]']
+		] as [string, (string | number)[], string][]) {
+			assert.strictEqual(applyEdits(content, modify(content, path, undefined, {})), expected);
+		}
+	});
+
 	test('texts that are broken right where the change goes: as in jsonc-parser', () => {
 		const at = (index: number): ModificationOptions => ({ getInsertionIndex: () => index });
 		const insertion: ModificationOptions = { isArrayInsertion: true };
@@ -442,6 +451,7 @@ suite('JSON - edits', () => {
 			['{"a": 1 "b": 2}', ['z'], 3, '{"a": 1,"z": 3 "b": 2}', at(1)],
 			['{ x }', ['a'], 1, '{ x ,"a": 1}'], // x is a key without its value
 			['{"x"}', ['a'], 1, '{"x","a": 1}'],
+			['{ "o": {x}, "b": 1 }', ['a'], 1, '{ "o": {x}, "b": 1, "a": 1 }'], // the broken part is somewhere else
 			['{"x"', ['a'], 1, '{"x","a": 1'], // there is no bracket either
 			['{"b": 1,"x"', ['a'], 1, '{"b": 1,"x","a": 1'],
 			['{"b": 1,"x"', ['x'], undefined, '{"b": 1,"x"'],

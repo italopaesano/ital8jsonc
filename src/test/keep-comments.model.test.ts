@@ -226,6 +226,12 @@ function setObject(container: Container, value: Record<string, unknown>, inMulti
 			neighbour = children(original).find(c => c.key === previous!.key);
 		}
 		if (!child) {
+			// in the place of those that go away there
+			const all = children(container);
+			for (let i = previous ? all.indexOf(previous) + 1 : 0; i < all.length && !hasOwn(value, all[i].key); i++) {
+				previous = all[i];
+				neighbour = children(original).find(c => c.key === previous!.key);
+			}
 			child = { key, value: newValue(original, neighbour || children(original)[0], item), lead: [], trail: '' };
 			insertEntry(container, child, previous ? { after: previous } : { before: known[0] });
 		} else {

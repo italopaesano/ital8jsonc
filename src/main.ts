@@ -171,14 +171,15 @@ export interface JsoncSyntaxError extends SyntaxError {
 
 /**
  * What {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey} throw when they
- * refuse to do something. If the text is broken, they throw a {@linkcode JsoncSyntaxError} instead.
+ * refuse to do something. If the text is broken, they throw a {@linkcode JsoncSyntaxError} instead. If it is not a string,
+ * {@linkcode parseStrict} throws one of these too.
  */
 export interface JsoncEditError extends Error {
 	code: EditErrorCode;
 }
 
 /**
- * - `InvalidPath`, `InvalidValue`, `InvalidOptions` (a `TypeError`): what was given makes no sense, whatever the text is.
+ * - `InvalidText`, `InvalidPath`, `InvalidValue`, `InvalidOptions` (a `TypeError`): what was given makes no sense.
  * - `PathNotFound`: the object to insert into, or the key to insert next to, does not exist.
  * - `NotAContainer`: there is something else where the path wants an object, or an array.
  * - `IndexOutOfRange` (a `RangeError`): the array would have a hole.
@@ -186,7 +187,7 @@ export interface JsoncEditError extends Error {
  * - `DuplicateKey`: the key is written more than once in the same object.
  * - `InternalError`: a bug of this package. The text has not been changed.
  */
-export type EditErrorCode = 'InvalidPath' | 'InvalidValue' | 'InvalidOptions' | 'PathNotFound' | 'NotAContainer' | 'IndexOutOfRange'
+export type EditErrorCode = 'InvalidText' | 'InvalidPath' | 'InvalidValue' | 'InvalidOptions' | 'PathNotFound' | 'NotAContainer' | 'IndexOutOfRange'
 	| 'KeyExists' | 'DuplicateKey' | 'InternalError';
 
 export interface ParseError {

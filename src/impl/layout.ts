@@ -56,23 +56,66 @@ export function blanksAtEnd(text: string): number {
 	return i;
 }
 
-/** Where the last line starts: 0 if there is only one. */
-export function lastLineStart(text: string, offset = text.length): number {
+/** Where the last line of some blanks starts: 0 if there is only one. */
+export function lastLineStart(text: string): number {
+	let offset = text.length;
 	while (offset > 0 && !isBreak(text[offset - 1])) {
 		offset--;
 	}
 	return offset;
 }
 
-/** Where each line starts. */
-export function lineStarts(text: string): number[] {
+/** Where each line starts. A comment on several lines is all on the line where it starts: inside of it there are no others. */
+function lineStarts(text: string): number[] {
 	const starts = [0];
-	for (let i = 0; i < text.length; i++) {
-		if (text[i] === '\n' || (text[i] === '\r' && text[i + 1] !== '\n')) {
-			starts.push(i + 1);
+	const scanner = createScanner(text);
+	for (let token = scanner.scan(); token !== SyntaxKind.EOF; token = scanner.scan()) {
+		if (token === SyntaxKind.LineBreakTrivia) {
+			starts.push(scanner.getPosition());
 		}
 	}
 	return starts;
+}
+
+/** Where the last line starts, as above: 0 if there is only one. */
+export function lastLineOutsideComments(text: string): number {
+	return countBreaks(text) === 0 ? 0 : lineStarts(text).pop()!;
+}
+
+/** The lines of a text. There can be thousands of values on the same one: where it starts is looked for only once. */
+export class Lines {
+	private readonly starts: number[];
+
+	constructor(private readonly text: string) {
+		this.starts = lineStarts(text);
+	}
+	/** The blanks at the start of the line that contains the offset. A comma that starts the line counts as a blank. */
+	indentAt(offset: number): string {
+		let low = 0;
+		let high = this.starts.length;
+		while (high - low > 1) {
+			const middle = (low + high) >> 1;
+			if (this.starts[middle] <= offset) {
+				low = middle;
+			} else {
+				high = middle;
+			}
+		}
+		let indent = '';
+		let i = this.starts[low];
+		const readBlanks = () => {
+			while (i < offset && isSpace(this.text[i])) {
+				indent += this.text[i++];
+			}
+		};
+		readBlanks();
+		if (i < offset && this.text[i] === ',') {
+			indent += ' ';
+			i++;
+			readBlanks();
+		}
+		return indent;
+	}
 }
 
 /** Where the first line ends, before its line break. */
@@ -82,21 +125,6 @@ export function firstLineEnd(text: string): number {
 		i++;
 	}
 	return i;
-}
-
-/**
- * The blanks at the start of the line that contains the offset. A comma that starts the line counts as a blank.
- * @param start Where the line starts, if it is known.
- */
-export function indentAt(text: string, offset: number, start = lastLineStart(text, offset)): string {
-	let end = start;
-	while (end < offset && isSpace(text[end])) {
-		end++;
-	}
-	if (end < offset && text[end] === ',') {
-		return text.substring(start, end) + ' ' + indentAt(text.substring(end + 1, offset), offset - end - 1);
-	}
-	return text.substring(start, end);
 }
 
 /** Whether there are only blanks before the offset, on its line, or blanks and a comma. */
@@ -213,12 +241,12 @@ function readGap(text: string, from: number, to: number): { comments: Comment[];
 	return { comments, comma };
 }
 
-export function readBox(text: string, node: Node, indent = indentAt(text, node.offset)): Box {
+export function readBox(text: string, node: Node, lines: Lines): Box {
 	const item = node.parent && node.parent.type === 'property' ? node.parent : node;
 	const slots: Slot[] = [];
 	const box: Box = {
 		isArray: node.type === 'array', open: '', slots, tail: '', tailComma: -1,
-		indent, isRoot: !node.parent, startsLine: startsLine(text, item.offset), examples: {}
+		indent: lines.indentAt(node.offset), isRoot: !node.parent, startsLine: startsLine(text, item.offset), examples: {}
 	};
 	const close = node.offset + node.length - 1;
 	const children = node.children!;
@@ -326,7 +354,7 @@ export function connect(box: Box, previous: Slot | undefined, next: Slot | undef
 /** The blanks before a slot, or before its comments, if they start a line. */
 export function lineIndent(slot: Slot): string | undefined {
 	const before = slot.gap + slot.lead;
-	const start = lastLineStart(before);
+	const start = lastLineOutsideComments(before);
 	return start > 0 ? before.substring(start, start + blanksAtStart(before.substring(start))) : undefined;
 }
 
@@ -341,9 +369,7 @@ export function writeBox(box: Box): string {
 
 /** Whether there are comments in an object that has nothing else. */
 export function hasComments(box: Box): boolean {
-	const isBlank = (text: string) => blanksAtStart(text) === text.length;
-	const tail = box.tailComma < 0 ? box.tail : box.tail.substring(0, box.tailComma) + box.tail.substring(box.tailComma + 1);
-	return !isBlank(box.open) || !isBlank(tail);
+	return blanksAtStart(box.open) < box.open.length || blanksAtStart(box.tail) < box.tail.length;
 }
 
 /** The comments in a text, as they are written. */
@@ -375,7 +401,7 @@ export interface Style {
 	bareKeys: boolean;
 }
 
-export function readStyle(text: string, root: Node): Style {
+export function readStyle(text: string, root: Node, lines: Lines): Style {
 	const eol = /\r\n|\r|\n/.exec(text);
 	let unit: string | undefined;
 	let trailingComma: boolean | undefined;
@@ -406,8 +432,8 @@ export function readStyle(text: string, root: Node): Style {
 			const first = node.children[0];
 			const last = node.children[node.children.length - 1];
 			if (startsLine(text, first.offset)) {
-				const outer = indentAt(text, node.offset);
-				const inner = indentAt(text, first.offset);
+				const outer = lines.indentAt(node.offset);
+				const inner = lines.indentAt(first.offset);
 				if (inner.length > outer.length && inner.startsWith(outer)) {
 					unit = unit ?? inner.substring(outer.length);
 				}

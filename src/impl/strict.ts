@@ -5,6 +5,7 @@
 'use strict';
 
 import { JsoncSyntaxError, Node, ParseError, ParseOptions, printParseErrorCode, SyntaxKind } from '../main.js';
+import { checkText } from './errors.js';
 import { parse, parseTree } from './parser.js';
 import { createScanner } from './scanner.js';
 
@@ -22,6 +23,7 @@ export function bomLength(text: string): number {
 }
 
 export function parseStrict(text: string, options?: ParseOptions): any {
+	checkText(text);
 	const bom = bomLength(text);
 	checkDepth(text, bom);
 	const errors: ParseError[] = [];
@@ -62,7 +64,6 @@ function checkDepth(text: string, bom: number): void {
 		return; // no need to know where they are
 	}
 	const scanner = createScanner(text);
-	scanner.setPosition(bom);
 	let depth = 0;
 	for (let token = scanner.scan(); token !== SyntaxKind.EOF; token = scanner.scan()) {
 		if (token === SyntaxKind.OpenBraceToken || token === SyntaxKind.OpenBracketToken) {
