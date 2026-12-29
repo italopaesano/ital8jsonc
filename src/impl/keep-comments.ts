@@ -4,34 +4,90 @@
  *--------------------------------------------------------------------------------------------*/
 'use strict';
 
-import { DroppedComment, EditedText, InsertionOptions, JSONPath, Node, Segment } from '../main.js';
-import { Box, commentsIn, countBreaks, indentAt, readBox, readStyle, skipBlanks, skipBlanksBack, Slot, startsLine, Style } from './layout.js';
+import { DroppedComment, EditedText, InsertionOptions, Node, Segment } from '../main.js';
+import { checkText, editError, show } from './errors.js';
+import { Box, commentsIn, countBreaks, Lines, readBox, readStyle, Slot, startsLine, Style, writeBox } from './layout.js';
 import { isIdentifier, setObjectProperty } from './parser.js';
-import { bomLength, parseStrict, parseTreeStrict } from './strict.js';
-import { canonical, has, isObject, Plain, PlainObject, toPlain } from './values.js';
+import { addSlots, Item, movedItem, newItem, newSlot, Place, removeSlot } from './pieces.js';
+import { bomLength, MAX_DEPTH, parseStrict, parseTreeStrict } from './strict.js';
+import { Comparison, depth, has, isObject, Plain, PlainObject, print, toPlain } from './values.js';
 
 // The functions that change a text and keep its comments.
 //
-// The way to keep a comment is not to write its surroundings again: only what changes is replaced, down to the
-// single value. Each step reads the text again, so that no offset can be out of date.
+// The way to keep a comment is not to write its surroundings again: only what changes is replaced, down to the single
+// value. The text is read once. An object or array where something changes is taken to pieces, and put together again.
+
+type Path = readonly Segment[];
+
+/** What all the steps of one change have in common. */
+class Change {
+	readonly root: Node;
+	readonly comparison = new Comparison();
+	private readonly lost: { from: number; comment: DroppedComment }[] = [];
+	private knownStyle?: Style;
+	readonly lines: Lines;
+
+	constructor(readonly text: string, readonly before: Plain) {
+		this.root = parseTreeStrict(text);
+		this.lines = new Lines(text);
+	}
+	get style(): Style {
+		return this.knownStyle = this.knownStyle || readStyle(this.text, this.root, this.lines);
+	}
+	/** An object or an array, in pieces. */
+	open(node: Node): Box {
+		return readBox(this.text, node, this.lines);
+	}
+	/** The whole text, with something else in the place of a node. */
+	with(node: Node, content: string): string {
+		return this.text.substring(0, node.offset) + content + this.text.substring(node.offset + node.length);
+	}
+	/** Declares the comments inside a value that goes away, each one with the path of what it is about. */
+	dropInside(node: Node, path: Path, from = node.offset): void {
+		if (node.type !== 'object' && node.type !== 'array') {
+			return;
+		}
+		const box = this.open(node);
+		this.drop(box.open, path, from);
+		box.slots.forEach((slot, i) => {
+			this.drop(slot.gap, path, from);
+			this.dropSlot(slot, [...path, slot.name ?? i], from);
+		});
+		this.drop(box.tail, path, from);
+	}
+	dropSlot(slot: Slot, path: Path, from = slot.node!.offset): void {
+		this.drop(slot.lead + slot.leadingComma + slot.key, path, from);
+		this.dropInside(slot.node!, path, from);
+		this.drop(slot.beforeComma + '\n' + slot.afterComma, path, from);
+	}
+	private drop(text: string, path: Path, from: number): void {
+		for (const comment of commentsIn(text)) {
+			this.lost.push({ from, comment: { path: [...path], text: comment } });
+		}
+	}
+	/** What has been declared, in the order of the text. */
+	get dropped(): DroppedComment[] {
+		return this.lost.sort((a, b) => a.from - b.from).map(({ comment }) => comment);
+	}
+}
 
 // ---- The four operations -------------------------------------------------------------------
 
-export function setValue(text: string, path: JSONPath, value: unknown, options: InsertionOptions = {}): EditedText {
+export function setValue(text: string, path: Path, value: unknown, options?: InsertionOptions): EditedText {
 	checkPath(path, true);
+	checkOptions(options);
 	const plain = toPlain(value);
-	return edited(text, (body, dropped) => {
-		const root = parseTreeStrict(body);
-		let node = root;
+	checkDepth(path, plain);
+	return edited(text, change => {
+		let node = change.root;
 		for (let i = 0; i < path.length; i++) {
 			const item = childAt(node, path[i]);
 			if (!item) {
-				const place = placeOf(body, node, path.slice(0, i + 1), options);
-				return add(body, path.slice(0, i), place, [write(path[i], nest(path, i + 1, plain))]);
+				return add(change, node, path.slice(0, i + 1), options, newItem(path[i], nest(path, i + 1, plain)));
 			}
 			node = valueNode(item);
 		}
-		return replace(body, path, valueAt(parseStrict(body), path), plain, dropped);
+		return change.with(node, rewrite(change, node, valueAt(change.before, path), plain, path));
 	}, before => {
 		if (path.length === 0) {
 			return plain;
@@ -46,21 +102,23 @@ export function setValue(text: string, path: JSONPath, value: unknown, options: 
 	});
 }
 
-export function insertValue(text: string, path: JSONPath, value: unknown, options: InsertionOptions = {}): EditedText {
+export function insertValue(text: string, path: Path, value: unknown, options?: InsertionOptions): EditedText {
 	const atEnd = Array.isArray(path) && lastOf(path) === -1;
 	checkPath(atEnd ? [...path.slice(0, -1), 0] : path);
+	checkOptions(options);
 	const plain = toPlain(value);
+	checkDepth(path, plain);
 	const holderPath = path.slice(0, -1);
 	const last = lastOf(path);
-	return edited(text, body => {
-		const holder = nodeAt(parseTreeStrict(body), holderPath);
+	return edited(text, change => {
+		const holder = nodeAt(change.root, holderPath);
 		if (!holder) {
-			throw new Error(`${show(holderPath)} does not exist: nothing can be inserted in it`);
+			throw editError('PathNotFound', `${show(holderPath)} does not exist: nothing can be inserted in it`);
 		}
 		if (typeof last === 'string' && childAt(holder, last)) {
-			throw new Error(`${show(path)} already exists`);
+			throw editError('KeyExists', `${show(path)} already exists`);
 		}
-		return add(body, holderPath, placeOf(body, holder, path, options), [write(last, plain)]);
+		return add(change, holder, path, options, newItem(last, plain));
 	}, before => {
 		const holder = valueAt(before, holderPath);
 		if (Array.isArray(holder)) {
@@ -72,9 +130,18 @@ export function insertValue(text: string, path: JSONPath, value: unknown, option
 	});
 }
 
-export function removeValue(text: string, path: JSONPath): EditedText {
+export function removeValue(text: string, path: Path): EditedText {
 	checkPath(path);
-	return edited(text, body => nodeAt(parseTreeStrict(body), path) ? remove(body, path) : body, before => {
+	return edited(text, change => {
+		const holder = nodeAt(change.root, path.slice(0, -1));
+		const item = holder && childAt(holder, lastOf(path));
+		if (!holder || !item) {
+			return change.text;
+		}
+		const box = change.open(holder);
+		removeSlot(box, box.slots[holder.children!.indexOf(item)]);
+		return change.with(holder, writeBox(box));
+	}, before => {
 		const holder = valueAt(before, path.slice(0, -1));
 		if (Array.isArray(holder)) {
 			holder.splice(lastOf(path) as number, 1);
@@ -85,28 +152,29 @@ export function removeValue(text: string, path: JSONPath): EditedText {
 	});
 }
 
-export function renameKey(text: string, path: JSONPath, newKey: string): EditedText {
+export function renameKey(text: string, path: Path, newKey: string): EditedText {
 	checkPath(path);
 	const oldKey = lastOf(path);
-	if (typeof oldKey !== 'string' || typeof newKey !== 'string') {
-		throw new TypeError('Only a key can be renamed, and its new name must be a string');
+	if (typeof oldKey !== 'string') {
+		throw editError('InvalidPath', `Only a key can be renamed, and ${show(path)} is an element of an array`);
+	}
+	if (typeof newKey !== 'string') {
+		throw editError('InvalidValue', `The new name of a key must be a string, not ${typeof newKey}`);
 	}
 	const holderPath = path.slice(0, -1);
-	return edited(text, body => {
-		const root = parseTreeStrict(body);
-		const holder = nodeAt(root, holderPath);
+	return edited(text, change => {
+		const holder = nodeAt(change.root, holderPath);
 		const property = holder && childAt(holder, oldKey);
 		if (!holder || !property || newKey === oldKey) {
-			return body;
+			return change.text;
 		}
 		if (childAt(holder, newKey)) {
-			throw new Error(`${show([...holderPath, newKey])} already exists: with two keys of the same name, one of the values would be lost`);
+			throw editError('KeyExists', `${show([...holderPath, newKey])} already exists: with two keys of the same name, one of the values would be lost`);
 		}
 		const key = property.children![0];
 		// The quotes stay as they are, unless the old name had them only because it could not do without.
-		const wasBare = body[key.offset] !== '"' || (!isIdentifier(oldKey) && readStyle(body, root).bareKeys);
-		const bare = wasBare && isIdentifier(newKey);
-		return splice(body, key.offset, key.offset + key.length, bare ? newKey : JSON.stringify(newKey));
+		const wasBare = change.text[key.offset] !== '"' || (!isIdentifier(oldKey) && change.style.bareKeys);
+		return change.with(key, wasBare && isIdentifier(newKey) ? newKey : JSON.stringify(newKey));
 	}, before => {
 		const holder = valueAt(before, holderPath) as PlainObject;
 		assign(holder, newKey, holder[oldKey]);
@@ -117,14 +185,16 @@ export function renameKey(text: string, path: JSONPath, newKey: string): EditedT
 
 /**
  * Runs a change and checks it: the new text is given back only if it says exactly what was asked.
+ * @param run Gives the new text, or the same one if there is nothing to change.
  * @param expected Turns the value of the text into the one it must have after the change.
  */
-export function edited(text: string, change: (body: string, dropped: DroppedComment[]) => string, expected: (before: Plain) => Plain): EditedText {
+export function edited(text: string, run: (change: Change) => string, expected: (before: Plain) => Plain): EditedText {
+	checkText(text);
 	const bom = bomLength(text);
 	const body = text.substring(bom);
 	const before: Plain = parseStrict(body);
-	const droppedComments: DroppedComment[] = [];
-	const after = change(body, droppedComments);
+	const change = new Change(body, before);
+	const after = run(change);
 	if (after === body) {
 		return { text, changed: false, droppedComments: [] };
 	}
@@ -134,28 +204,50 @@ export function edited(text: string, change: (body: string, dropped: DroppedComm
 	} catch {
 		// not even readable: reported below
 	}
-	if (value === undefined || canonical(value) !== canonical(expected(before))) {
-		throw new Error('This is a bug of ital8jsonc: the new text would not say what was asked. Nothing was changed');
+	if (value === undefined || !new Comparison().areEqual(value, expected(before))) {
+		throw editError('InternalError', 'This is a bug of ital8jsonc: the new text would not say what was asked. Nothing was changed');
 	}
-	return { text: text.substring(0, bom) + after, changed: true, droppedComments };
+	return { text: text.substring(0, bom) + after, changed: true, droppedComments: change.dropped };
 }
 
-// ---- Paths ---------------------------------------------------------------------------------
+function add(change: Change, holder: Node, path: Path, options: InsertionOptions | undefined, item: Item): string {
+	const { index, side } = placeOf(holder, path, options);
+	const box = change.open(holder);
+	addSlots(box, { slot: box.slots[index], side }, [item], change.style);
+	return change.with(holder, writeBox(box));
+}
 
-function checkPath(path: JSONPath, canBeEmpty = false): void {
+// ---- Paths and options ---------------------------------------------------------------------
+
+function checkPath(path: Path, canBeEmpty = false): void {
 	if (!Array.isArray(path) || !path.every(segment => typeof segment === 'string' || (Number.isInteger(segment) && segment >= 0))) {
-		throw new TypeError(`A path is an array of keys (strings) and indexes (integers from 0), not ${JSON.stringify(path)}`);
+		const hint = Array.isArray(path) && lastOf(path) === -1 ? ' (only insertValue takes -1, for the end of an array)' : '';
+		throw editError('InvalidPath', `A path is an array of keys (strings) and indexes (integers from 0), not ${JSON.stringify(path)}${hint}`);
 	}
 	if (path.length === 0 && !canBeEmpty) {
-		throw new TypeError('The path is empty: it must have at least a key or an index');
+		throw editError('InvalidPath', 'The path is empty: it must have at least a key or an index');
 	}
 }
 
-function show(path: JSONPath): string {
-	return path.length === 0 ? 'The root' : JSON.stringify(path);
+/** Without this, a text that nobody could read again would come out: the check at the end would call it a bug. */
+function checkDepth(path: Path, plain: Plain): void {
+	if (path.length + depth(plain) > MAX_DEPTH) {
+		throw editError('InvalidValue', `The text would have more than ${MAX_DEPTH} levels, one inside the other`);
+	}
 }
 
-function lastOf(path: JSONPath): Segment {
+function checkOptions(options: InsertionOptions | undefined): void {
+	for (const [name, value] of Object.entries(options || {})) {
+		if (name !== 'before' && name !== 'after') {
+			throw editError('InvalidOptions', `There is no option ${JSON.stringify(name)}: only "before" and "after"`);
+		}
+		if (value !== undefined && typeof value !== 'string') {
+			throw editError('InvalidOptions', `The option "${name}" is the name of a key, not ${JSON.stringify(value)}`);
+		}
+	}
+}
+
+function lastOf(path: Path): Segment {
 	return path[path.length - 1];
 }
 
@@ -169,16 +261,20 @@ function childAt(node: Node, segment: Segment): Node | undefined {
 	}
 	const found = node.children!.filter(property => property.children![0].value === segment);
 	if (found.length > 1) {
-		throw new Error(`The key ${JSON.stringify(segment)} is written ${found.length} times in the same object: it is not clear which one to change`);
+		throw duplicateKey(segment, found.length);
 	}
 	return found[0];
+}
+
+function duplicateKey(key: string, count: number): Error {
+	return editError('DuplicateKey', `The key ${JSON.stringify(key)} is written ${count} times in the same object: it is not clear which one to change`);
 }
 
 function valueNode(item: Node): Node {
 	return item.type === 'property' ? item.children![1] : item;
 }
 
-function nodeAt(root: Node, path: JSONPath): Node | undefined {
+function nodeAt(root: Node, path: Path): Node | undefined {
 	let node: Node | undefined = root;
 	for (const segment of path) {
 		const item: Node | undefined = node && childAt(node, segment);
@@ -191,7 +287,7 @@ function child(value: Plain, segment: Segment): Plain {
 	return (value as PlainObject)[segment];
 }
 
-function valueAt(value: Plain, path: JSONPath): Plain {
+function valueAt(value: Plain, path: Path): Plain {
 	return path.reduce<Plain>(child, value);
 }
 
@@ -200,12 +296,12 @@ function assign(holder: Plain, segment: Segment, value: Plain): void {
 }
 
 /** The value, inside the objects and arrays that the rest of the path asks for. */
-function nest(path: JSONPath, from: number, value: Plain): Plain {
+function nest(path: Path, from: number, value: Plain): Plain {
 	for (let i = path.length - 1; i >= from; i--) {
 		const segment = path[i];
 		if (typeof segment === 'number') {
 			if (segment !== 0) {
-				throw new RangeError(`${show(path.slice(0, i))} does not exist: the first element of a new array is 0, not ${segment}`);
+				throw editError('IndexOutOfRange', `${show(path.slice(0, i))} does not exist: the first element of a new array is 0, not ${segment}`);
 			}
 			value = [value];
 		} else {
@@ -217,429 +313,412 @@ function nest(path: JSONPath, from: number, value: Plain): Plain {
 	return value;
 }
 
-// ---- Replacing a value ---------------------------------------------------------------------
-
-function replace(text: string, path: JSONPath, old: Plain, value: Plain, dropped: DroppedComment[]): string {
-	if (canonical(old) === canonical(value)) {
-		return text;
-	}
-	if (isObject(old) && isObject(value)) {
-		return replaceObject(text, path, old, value, dropped);
-	}
-	if (Array.isArray(old) && Array.isArray(value)) {
-		return replaceArray(text, path, old, value, dropped);
-	}
-	// Nothing in common: the old value goes away with the comments inside it.
-	const root = parseTreeStrict(text);
-	const node = nodeAt(root, path)!;
-	const end = node.offset + node.length;
-	dropped.push(...commentsIn(text, node.offset, end).map(comment => ({ path, text: comment })));
-	const item = node.parent && node.parent.type === 'property' ? node.parent : node;
-	const multiline = path.length === 0 || startsLine(text, item.offset) || countBreaks(text, node.offset, end) > 0;
-	return splice(text, node.offset, end, print(value, readStyle(text, root), indentAt(text, node.offset), multiline));
-}
-
-function replaceObject(text: string, path: JSONPath, old: PlainObject, value: PlainObject, dropped: DroppedComment[]): string {
-	const keys = Object.keys(value);
-	for (const key of keys) {
-		if (has(old, key)) {
-			text = replace(text, [...path, key], old[key], value[key], dropped);
-		}
-	}
-	// New keys go after the one that comes before them in the new value.
-	for (let i = 0; i < keys.length; i++) {
-		const first = i;
-		while (i < keys.length && !has(old, keys[i])) {
-			i++;
-		}
-		if (i > first) {
-			const node = nodeAt(parseTreeStrict(text), path)!;
-			const previous = first > 0 ? node.children!.indexOf(childAt(node, keys[first - 1])!) : -1;
-			const place: Place = previous >= 0 ? { index: previous, side: 'after' } : { index: 0, side: 'before' };
-			text = add(text, path, place, keys.slice(first, i).map(key => write(key, value[key])));
-		}
-	}
-	for (const key of Object.keys(old)) {
-		if (!has(value, key)) {
-			text = remove(text, [...path, key]);
-		}
-	}
-	return text;
-}
-
-/**
- * An element that is also in the new array keeps its comments, even in another position. The others are paired
- * one by one when, between two that stay, they are as many as before. If they are not, the old ones go away.
- * Their comments are declared, unless the new array has nothing new: then they were simply removed.
- */
-function replaceArray(text: string, path: JSONPath, old: Plain[], value: Plain[], dropped: DroppedComment[]): string {
-	const original = text;
-	const slots = old.length > 0 ? readBox(text, nodeAt(parseTreeStrict(text), path)!).slots : [];
-	const { stays, moved } = findSame(old.map(canonical), value.map(canonical)); // both: new index -> old index
-
-	// The pairs, between two elements that stay.
-	const found = new Set([...stays.values(), ...moved.values()]);
-	const left = old.map((_, i) => i).filter(i => !found.has(i));
-	const isNew = (j: number) => !stays.has(j) && !moved.has(j);
-	const somethingNew = value.some((_, j) => isNew(j));
-	for (let j = 0, nextLeft = 0; j < value.length; j++) {
-		// from here to the next element that stays
-		const news: number[] = [];
-		while (j < value.length && !stays.has(j)) {
-			if (isNew(j)) {
-				news.push(j);
-			}
-			j++;
-		}
-		const to = j < value.length ? stays.get(j)! : old.length;
-		const olds: number[] = [];
-		while (nextLeft < left.length && left[nextLeft] < to) {
-			olds.push(left[nextLeft++]);
-		}
-		if (news.length === olds.length) {
-			news.forEach((k, n) => stays.set(k, olds[n]));
-		}
-	}
-	const kept = new Set(stays.values());
-	for (const i of left) {
-		if (!kept.has(i) && somethingNew) {
-			dropped.push(...commentsIn(original, slots[i].start, slots[i].end).map(comment => ({ path: [...path, i], text: comment })));
-		}
-	}
-	stays.forEach((i, j) => {
-		text = replace(text, [...path, i], old[i], value[j], dropped);
-	});
-
-	// From the last to the first, so that the indexes still to be used do not change.
-	const item = (j: number) => moved.has(j) ? copy(original, slots[moved.get(j)!]) : write(j, value[j]);
-	let next = old.length;
-	for (let j = value.length; j >= 0; j--) {
-		const items: Item[] = [];
-		while (j > 0 && !stays.has(j - 1)) {
-			items.unshift(item(--j));
-		}
-		const previous = j > 0 ? stays.get(j - 1)! : -1;
-		if (kept.size === 0 && items.length > 0) {
-			// nothing stays: the last of the old ones shows how to write the new ones
-			text = add(text, path, { index: old.length - 1, side: 'after' }, items);
-			items.length = 0;
-		}
-		// The first one first: without the last element, the one before loses its comma, and what is written after it.
-		for (let count = next - 1 - previous; count > 0; count--) {
-			text = remove(text, [...path, previous + 1]);
-		}
-		if (items.length > 0) {
-			text = add(text, path, previous >= 0 ? { index: previous, side: 'after' } : { index: 0, side: 'before' }, items);
-		}
-		next = previous;
-	}
-	return text;
-}
-
-/**
- * Finds the elements of the new array that are also in the old one, and tells those that keep their order from those
- * that have to be moved. Of all the ways to do it, it is one with the fewest moves.
- */
-function findSame(old: string[], value: string[]): { stays: Map<number, number>; moved: Map<number, number> } {
-	// What is equal at the start and at the end stays: so, among equal elements, the nearest is chosen.
-	let start = 0;
-	while (start < old.length && start < value.length && old[start] === value[start]) {
-		start++;
-	}
-	let end = 0;
-	while (end < old.length - start && end < value.length - start && old[old.length - 1 - end] === value[value.length - 1 - end]) {
-		end++;
-	}
-	const places = new Map<string, number[]>();
-	for (let i = old.length - end - 1; i >= start; i--) {
-		places.set(old[i], places.get(old[i]) || []);
-		places.get(old[i])!.push(i);
-	}
-	const pairs: [number, number][] = []; // new index, old index
-	value.forEach((item, j) => {
-		const i = j < start ? j : j >= value.length - end ? j - value.length + old.length : (places.get(item) || []).pop();
-		if (i !== undefined) {
-			pairs.push([j, i]);
-		}
-	});
-
-	// The longest sequence of pairs with growing old indexes. `ends[n]` is the pair where the best one of length n + 1
-	// ends: the one with the smallest index, so that it can be continued by most.
-	const ends: number[] = [];
-	const previous: number[] = [];
-	pairs.forEach(([, i], pair) => {
-		let low = 0;
-		let high = ends.length;
-		while (low < high) {
-			const middle = (low + high) >> 1;
-			if (pairs[ends[middle]][1] < i) {
-				low = middle + 1;
-			} else {
-				high = middle;
-			}
-		}
-		previous[pair] = low > 0 ? ends[low - 1] : -1;
-		ends[low] = pair;
-	});
-	const stays = new Map<number, number>();
-	for (let pair = ends.length > 0 ? ends[ends.length - 1] : -1; pair >= 0; pair = previous[pair]) {
-		stays.set(...pairs[pair]);
-	}
-	return { stays, moved: new Map(pairs.filter(([j]) => !stays.has(j))) };
-}
-
-// ---- Adding --------------------------------------------------------------------------------
-
-/** Next to which slot something is added. */
-export interface Place {
-	index: number;
-	side: 'before' | 'after';
-}
-
-/** Something to add: what goes before the comma, and what goes after it. */
-export interface Item {
-	/** Whether it contains comments that end with the line, so it cannot be on one line with the rest. */
-	needsLines: boolean;
-	/** The value, if it is a new one. */
-	value?: Plain;
-	print(style: Style, indent: string, multiline: boolean): { head: string; tail: string };
-}
-
-function write(segment: Segment, value: Plain): Item {
-	return {
-		needsLines: false,
-		value,
-		print: (style, indent, multiline) => ({
-			head: (typeof segment === 'string' ? printKey(segment, style) : '') + print(value, style, indent, multiline),
-			tail: ''
-		})
-	};
-}
-
-/** An element as it is written in the text, with its comments. */
-function copy(text: string, slot: Slot): Item {
-	const beforeComma = text.substring(slot.start, slot.comma >= 0 ? slot.comma : slot.valueEnd);
-	const afterComma = text.substring(slot.comma >= 0 ? slot.comma + 1 : slot.valueEnd, slot.end);
-	const piece = slot.endsWithLineComment ? { head: beforeComma, tail: afterComma } : { head: beforeComma + afterComma, tail: '' };
-	return { needsLines: slot.endsWithLineComment || countBreaks(text, slot.start, slot.end) > 0, print: () => piece };
-}
-
-function placeOf(text: string, holder: Node, path: JSONPath, options: InsertionOptions): Place {
+/** Next to which child something new goes. */
+function placeOf(holder: Node, path: Path, options: InsertionOptions = {}): { index: number; side: Place['side'] } {
 	const segment = lastOf(path);
 	const holderPath = path.slice(0, -1);
 	const count = holder.children ? holder.children.length : 0;
 	const { before, after } = options;
 	const type = typeof segment === 'number' ? 'array' : 'object';
 	if (holder.type !== type) {
-		throw new Error(`${show(holderPath)} is not an ${type}: it cannot contain ${JSON.stringify(segment)}`);
+		throw editError('NotAContainer', `${show(holderPath)} is not an ${type}: it cannot contain ${JSON.stringify(segment)}`);
 	}
 	if (before === undefined && after === undefined) {
 		if (typeof segment === 'number' && segment > count) {
-			throw new RangeError(`${show(holderPath)} has ${count} elements: the next one is ${count}, not ${segment}`);
+			throw editError('IndexOutOfRange', `${show(holderPath)} has ${count} elements: the next one is ${count}, not ${segment}`);
 		}
 		return typeof segment === 'string' || segment === -1 || segment === count
 			? { index: count - 1, side: 'after' }
 			: { index: segment, side: 'before' };
 	}
 	if (type === 'array' || (before !== undefined && after !== undefined)) {
-		throw new TypeError('Use only one of `before` and `after`, and only for a key: in an array the index says the position');
+		throw editError('InvalidOptions', 'Use only one of "before" and "after", and only for a key: in an array the index says the position');
 	}
 	const key = before ?? after!;
 	const index = holder.children!.indexOf(childAt(holder, key)!);
 	if (index < 0) {
-		throw new Error(`${show([...holderPath, key])} does not exist: nothing can be put next to it`);
+		throw editError('PathNotFound', `${show([...holderPath, key])} does not exist: nothing can be put next to it`);
 	}
 	return { index, side: before !== undefined ? 'before' : 'after' };
 }
 
-function add(text: string, path: JSONPath, place: Place, items: Item[]): string {
-	const root = parseTreeStrict(text);
-	return addTo(text, root, nodeAt(root, path)!, place, items);
-}
+// ---- Replacing a value ---------------------------------------------------------------------
 
-/** Adds the items to an object or array of the tree. */
-export function addTo(text: string, root: Node, node: Node, place: Place, items: Item[]): string {
-	const style = readStyle(text, root);
-	const box = readBox(text, node);
-	if (box.slots.length === 0) {
-		return fill(text, box, style, items);
-	}
-	const slot = box.slots[place.index];
-	const needsLines = items.some(item => item.needsLines);
-
-	if (place.side === 'before') {
-		const ownLine = startsLine(text, slot.start);
-		const indent = ownLine ? indentAt(text, slot.start) : indentOf(text, box, slot, style);
-		const separator = ownLine || needsLines ? style.eol + indent : spaceBetween(text, box, style);
-		const content = items.map(item => {
-			const { head, tail } = item.print(style, indent, (ownLine || needsLines) && !fitsOnLine(text, box, slot, item.value));
-			return head + ',' + tail + separator;
-		}).join('');
-		return splice(text, slot.start, slot.start, (needsLines && !ownLine ? separator : '') + content);
-	}
-
-	const next = skipBlanks(text, slot.end);
-	const isLast = place.index === box.slots.length - 1;
-	const breakAfter = countBreaks(text, slot.end, next) > 0;
-	const multiline = needsLines || slot.endsWithLineComment || (isLast ? startsLine(text, slot.start) : breakAfter);
-	const indent = indentOf(text, box, slot, style);
-	const separator = multiline ? style.eol + indent : spaceBetween(text, box, style);
-	const pieces = items.map(item => item.print(style, indent, multiline && !fitsOnLine(text, box, slot, item.value)));
-	const content = pieces.map(({ head, tail }, i) => {
-		return separator + head + (i < pieces.length - 1 || !isLast || slot.comma >= 0 ? ',' : '') + tail;
-	}).join('');
-
-	// The comma of the slot. On several lines it is right after the value, and a comment stays on its line. On one
-	// line it is after the comments, or they would become comments of what follows.
-	let own = text.substring(slot.valueEnd, slot.end);
-	if (!multiline) {
-		own = (slot.comma >= 0 ? splice(own, slot.comma - slot.valueEnd, slot.comma - slot.valueEnd + 1, '') : own) + ',';
-	} else if (slot.comma < 0) {
-		own = ',' + own;
-	}
-	const closesLine = needsLines && !breakAfter;
-	const rest = closesLine ? style.eol + (isLast ? indentAt(text, node.offset) : indent) + text.substring(next) : text.substring(slot.end);
-	return text.substring(0, slot.valueEnd) + own + content + rest;
-}
-
-/** Adds to an object or array that has nothing yet, except perhaps comments. */
-function fill(text: string, box: Box, style: Style, items: Item[]): string {
-	const { node, open, close } = box;
-	const item = node.parent && node.parent.type === 'property' ? node.parent : node;
-	const multiline = !node.parent || box.hasOwnComments || startsLine(text, item.offset) || countBreaks(text, open, close) > 0;
-	const outer = indentAt(text, node.offset);
-	const indent = multiline ? outer + style.unit : outer;
-	const pieces = items.map(({ print }) => print(style, indent, multiline));
-	if (!multiline) {
-		const padding = node.type === 'object' ? style.padding : '';
-		return splice(text, open, close, padding + pieces.map(({ head }) => head).join(',' + spaceBetween(text, box, style)) + padding);
-	}
-	const content = pieces.map(({ head, tail }, i) => {
-		return style.eol + indent + head + (i < pieces.length - 1 || style.trailingComma ? ',' : '') + tail;
-	}).join('');
-	// The comments that are already there stay below, away from the new values: they were not about them.
-	const next = skipBlanks(text, open);
-	const end = countBreaks(text, open, next) > 0 && box.hasOwnComments ? text.substring(open) : style.eol + outer + text.substring(next);
-	return text.substring(0, open) + content + end;
-}
-
-/** Whether a new object, or array, goes on one line because the ones next to it do, and it is not deeper than them. */
-function fitsOnLine(text: string, box: Box, slot: Slot, value: Plain | undefined): boolean {
-	if (typeof value !== 'object' || value === null) {
-		return false;
-	}
-	const type = Array.isArray(value) ? 'array' : 'object';
-	const example = [slot, ...box.slots].map(({ node }) => valueNode(node)).find(node => node.type === type && node.children!.length > 0);
-	return !!example && countBreaks(text, example.offset, example.offset + example.length) === 0 && depth(value) <= nodeDepth(example);
-}
-
-function depth(value: Plain): number {
-	return typeof value !== 'object' || value === null ? 0 : 1 + Math.max(0, ...Object.values(value).map(depth));
-}
-
-function nodeDepth(node: Node): number {
-	return !node.children ? 0 : (node.type === 'property' ? 0 : 1) + Math.max(0, ...node.children.map(nodeDepth));
-}
-
-function indentOf(text: string, box: Box, slot: Slot, style: Style): string {
-	const example = [slot, ...box.slots].find(({ node }) => startsLine(text, node.offset));
-	return example ? indentAt(text, example.node.offset) : indentAt(text, box.node.offset) + style.unit;
-}
-
-/** What separates two values on the same line. */
-function spaceBetween(text: string, box: Box, style: Style): string {
-	for (let i = 1; i < box.slots.length; i++) {
-		const space = text.substring(box.slots[i - 1].end, box.slots[i].start);
-		if (/^[ \t]*$/.test(space)) {
-			return space;
-		}
-	}
-	return style.colon.endsWith(':') ? '' : ' ';
-}
-
-function printKey(key: string, style: Style): string {
-	return (style.bareKeys && isIdentifier(key) ? key : JSON.stringify(key)) + style.colon;
-}
-
-function print(value: Plain, style: Style, indent: string, multiline: boolean): string {
-	if (typeof value !== 'object' || value === null) {
-		return JSON.stringify(value);
-	}
-	const isArray = Array.isArray(value);
-	const [open, close] = isArray ? '[]' : '{}';
-	const inner = indent + style.unit;
-	const items = isArray
-		? value.map(item => print(item, style, inner, multiline))
-		: Object.keys(value).map(key => printKey(key, style) + print(value[key], style, inner, multiline));
-	if (items.length === 0) {
-		return open + close;
-	}
-	if (multiline) {
-		const separator = style.eol + inner;
-		return open + separator + items.join(',' + separator) + (style.trailingComma ? ',' : '') + style.eol + indent + close;
-	}
-	const padding = isArray ? '' : style.padding;
-	return open + padding + items.join(style.colon.endsWith(':') ? ',' : ', ') + padding + close;
-}
-
-// ---- Removing ------------------------------------------------------------------------------
-
-function remove(text: string, path: JSONPath): string {
-	const holder = nodeAt(parseTreeStrict(text), path.slice(0, -1))!;
-	return removeFrom(text, holder, holder.children!.indexOf(childAt(holder, lastOf(path))!));
+/** A slot that must have another value. */
+interface Task {
+	slot: Slot;
+	node: Node;
+	old: Plain;
+	value: Plain;
+	path: Path;
 }
 
 /**
- * Removes a child, with its comments, from an object or array of the tree.
- * @param asModify `modify` has two habits of its own: an object that becomes empty stays on two lines, and the last
- * value never has a comma, even if the text uses it.
+ * The new text of a node, to have another value.
+ *
+ * What is inside of what is a list of things to do, and not a function that calls itself: there can be many levels.
  */
-export function removeFrom(text: string, holder: Node, index: number, asModify = false): string {
-	const box = readBox(text, holder);
-	const slot = box.slots[index];
-	const previous: Slot | undefined = box.slots[index - 1];
-	if (box.slots.length === 1 && !box.hasOwnComments) {
-		const lastLine = asModify && holder.type === 'object' && /(\r\n|\r|\n)[ \t]*$/.exec(text.substring(slot.end, box.close));
-		return splice(text, holder.offset + 1, box.close, lastLine ? lastLine[0] : '');
+function rewrite(change: Change, node: Node, old: Plain, value: Plain, path: Path): string {
+	const { text } = change;
+	const result = newSlot(undefined, '', text.substring(node.offset, node.offset + node.length));
+	const todo: Task[] = [{ slot: result, node, old, value, path }];
+	const boxes: [Slot, Box][] = [];
+	for (const task of todo) { // the loop also visits what is added on the way
+		if (change.comparison.areEqual(task.old, task.value)) {
+			continue;
+		}
+		if ((isObject(task.old) && isObject(task.value)) || (Array.isArray(task.old) && Array.isArray(task.value))) {
+			const box = change.open(task.node);
+			boxes.push([task.slot, box]);
+			if (isObject(task.old)) {
+				rewriteObject(change, box, task.old, task.value as PlainObject, task.path, todo);
+			} else {
+				rewriteArray(change, box, task.old as Plain[], task.value as Plain[], task.path, todo);
+			}
+		} else {
+			task.slot.value = replace(change, task);
+		}
 	}
-
-	const from = skipBlanksBack(text, slot.start);
-	const to = skipBlanks(text, slot.end);
-	const above = text.substring(from, slot.start);
-	const below = text.substring(slot.end, to);
-	const breaksAbove = countBreaks(above, 0, above.length);
-	const breaksBelow = countBreaks(below, 0, below.length);
-	const isFirst = from === box.open;
-	const isLast = to === box.close;
-
-	// What is left between the two neighbours. An empty line on either side stays: it can be what separates
-	// the comment of a section from the next key.
-	let gap: string;
-	if (breaksAbove > 0 && breaksBelow > 0) {
-		const useAbove = isFirst || (!isLast && breaksBelow === 1);
-		gap = upToLastBreak(useAbove ? above : below) + afterLastBreak(below);
-	} else if (breaksBelow > 0) {
-		gap = below;
-	} else {
-		const joins = isLast && previous && previous.end === from && !previous.endsWithLineComment;
-		gap = joins ? below : isLast ? upToLastBreak(above) + indentAt(text, holder.offset) : above;
+	// What is inside comes after what it is inside of.
+	for (const [slot, box] of boxes.reverse()) {
+		slot.value = writeBox(box);
 	}
-
-	let before = text.substring(0, from);
-	if (index === box.slots.length - 1 && (slot.comma < 0 || asModify) && previous) {
-		before = splice(before, previous.comma, previous.comma + 1, ''); // it had a comma only because of the one that goes away
-	}
-	return before + gap + text.substring(to);
+	return result.value;
 }
 
-function afterLastBreak(blanks: string): string {
-	return /[^\r\n]*$/.exec(blanks)![0];
+/** Another value, that has nothing in common with the old one: that one goes away with the comments inside it. */
+function replace(change: Change, { slot, node, value, path }: Task): string {
+	change.dropInside(node, path);
+	const item = node.parent && node.parent.type === 'property' ? node.parent : node;
+	const isAlone = !node.parent || startsLine(change.text, item.offset);
+	// What was on several lines stays so, and what was on one line too. A scalar says nothing: it depends on its place.
+	const wasOnLines = countBreaks(slot.value) > 0;
+	const wasOnOneLine = !!node.children && node.children.length > 0 && !wasOnLines;
+	return print(value, change.style, change.lines.indentAt(node.offset), wasOnLines || (isAlone && !wasOnOneLine));
 }
 
-function upToLastBreak(blanks: string): string {
-	return blanks.substring(0, blanks.length - afterLastBreak(blanks).length);
+function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainObject, path: Path, todo: Task[]): void {
+	const count = new Map<string, number>();
+	for (const { name } of box.slots) {
+		count.set(name!, (count.get(name!) || 0) + 1);
+	}
+	const slots = new Map<string, Slot>();
+	let last: Slot | undefined; // of those that stay
+	for (const slot of box.slots) {
+		const name = slot.name!;
+		const isChanged = !has(value, name) || !change.comparison.areEqual(old[name], value[name]);
+		if (isChanged && count.get(name)! > 1) {
+			throw duplicateKey(name, count.get(name)!);
+		}
+		if (isChanged && has(value, name)) {
+			todo.push({ slot, node: slot.node!, old: old[name], value: value[name], path: [...path, name] });
+		}
+		slots.set(name, slot);
+		last = has(value, name) ? slot : last;
+	}
+
+	// New keys go after the one that comes before them in the new value, and in the place of those that go away there: they
+	// can be the same with another name. Those at the end go at the end, also if the text has another order: JavaScript puts
+	// the keys that are numbers before the others.
+	const keys = Object.keys(value);
+	let somethingNew = false;
+	for (let i = 0; i < keys.length; i++) {
+		const first = i;
+		while (i < keys.length && !has(old, keys[i])) {
+			i++;
+		}
+		if (i > first) {
+			somethingNew = true;
+			let place = first === 0 ? undefined : i === keys.length ? last : slots.get(keys[first - 1]);
+			for (let slot = place ? place.next : box.first; slot && !has(value, slot.name!); slot = slot.next) {
+				place = slot;
+			}
+			addSlots(box, place ? { slot: place, side: 'after' } : { slot: box.first, side: 'before' }, keys.slice(first, i).map(key => newItem(key, value[key])), change.style);
+		}
+	}
+	for (const slot of box.slots) {
+		if (!has(value, slot.name!)) {
+			if (somethingNew) { // it may have been renamed
+				change.dropSlot(slot, [...path, slot.name!]);
+			}
+			removeSlot(box, slot);
+		}
+	}
 }
 
-function splice(text: string, from: number, to: number, content: string): string {
-	return text.substring(0, from) + content + text.substring(to);
+/**
+ * An element that is also in the new array keeps its comments, even in another position. The others are paired
+ * one by one when, between two that stay, they are as many as before. If they are not, the old ones go away: see `align`.
+ * Their comments are declared, unless the new array has nothing new: then they were simply removed.
+ */
+function rewriteArray(change: Change, box: Box, old: Plain[], value: Plain[], path: Path, todo: Task[]): void {
+	const before = old.map(item => change.comparison.nameOf(item));
+	const after = value.map(item => change.comparison.nameOf(item));
+	const { stays, moved } = align(before, after); // both: new index -> old index
+	const items = new Map<number, Item>();
+	for (const [j, i] of moved) {
+		items.set(j, movedItem(box.slots[i]));
+	}
+
+	const found = new Set([...stays.values(), ...moved.values()]);
+	const somethingNew = hasMore(before, after);
+	old.forEach((_, i) => {
+		if (!found.has(i) && somethingNew) {
+			change.dropSlot(box.slots[i], [...path, i]);
+		}
+	});
+	for (const [j, i] of stays) {
+		if (before[i] !== after[j]) {
+			todo.push({ slot: box.slots[i], node: box.slots[i].node!, old: old[i], value: value[j], path: [...path, i] });
+		}
+	}
+
+	// What is between two that stay goes away, and what is new comes in its place. From the end, where the commas are.
+	let next = old.length;
+	for (let j = value.length; j >= 0; j--) {
+		const added: Item[] = [];
+		while (j > 0 && !stays.has(j - 1)) {
+			j--;
+			added.push(items.get(j) || newItem(j, value[j]));
+		}
+		if (added.length > 0) {
+			addSlots(box, next > 0 ? { slot: box.slots[next - 1], side: 'after' } : { slot: box.first, side: 'before' }, added.reverse(), change.style);
+		}
+		const previous = j > 0 ? stays.get(j - 1)! : -1;
+		for (let i = previous + 1; i < next; i++) {
+			removeSlot(box, box.slots[i]);
+		}
+		next = previous;
+	}
+}
+
+/** Whether there is something that was not there, or was there fewer times. */
+function hasMore(old: string[], value: string[]): boolean {
+	const count = new Map<string, number>();
+	for (const item of old) {
+		count.set(item, (count.get(item) || 0) + 1);
+	}
+	return value.some(item => {
+		const left = count.get(item) || 0;
+		count.set(item, left - 1);
+		return left <= 0;
+	});
+}
+
+/**
+ * Tells which element of the new array is which of the old one: those that stay in their order, with the same value or
+ * with another one, and those that have been moved.
+ *
+ * An element is recognized in another place only if there is no other one with the same value: among many that are equal,
+ * nobody can say which one has moved, and what is in its place is taken as staying there.
+ */
+function align(old: string[], value: string[]): { stays: Map<number, number>; moved: Map<number, number> } {
+	const stays = new Map<number, number>();
+	const moved = new Map<number, number>();
+	const range = (length: number) => Array.from({ length }, (_, i) => i);
+	const todo: [number[], number[]][] = [[range(old.length), range(value.length)]];
+	for (let pair = todo.pop(); pair; pair = todo.pop()) {
+		let [olds, news] = pair;
+
+		// What is equal at the start and at the end stays.
+		let start = 0;
+		while (start < olds.length && start < news.length && old[olds[start]] === value[news[start]]) {
+			stays.set(news[start], olds[start++]);
+		}
+		let end = 0;
+		while (end < olds.length - start && end < news.length - start && old[olds[olds.length - 1 - end]] === value[news[news.length - 1 - end]]) {
+			stays.set(news[news.length - 1 - end], olds[olds.length - 1 - end++]);
+		}
+		olds = olds.slice(start, olds.length - end);
+		news = news.slice(start, news.length - end);
+		if (olds.length === 0 || news.length === 0) {
+			continue;
+		}
+
+		// Values that are there once before and once after: they are the same element.
+		const once = (indexes: number[], from: string[]) => {
+			const places = new Map<string, number>(); // -1: more than once
+			indexes.forEach((index, n) => places.set(from[index], places.has(from[index]) ? -1 : n));
+			return places;
+		};
+		const before = once(olds, old);
+		const after = once(news, value);
+		const same: [number, number][] = []; // positions in news and in olds
+		news.forEach((j, n) => {
+			const place = before.get(value[j]);
+			if (place !== undefined && place >= 0 && after.get(value[j]) === n) {
+				same.push([n, place]);
+			}
+		});
+		if (same.length > 0) {
+			const inOrder = longestGrowing(same.map(([, place]) => place));
+			const gone = new Set<number>();
+			same.forEach(([n, place], k) => {
+				(inOrder.has(k) ? stays : moved).set(news[n], olds[place]);
+				if (!inOrder.has(k)) {
+					gone.add(place);
+				}
+			});
+			// Then the parts between two that stay, without what has gone somewhere else.
+			let [fromOld, fromNew] = [0, 0];
+			for (const [n, place] of [...same.filter((_, k) => inOrder.has(k)), [news.length, olds.length]]) {
+				todo.push([
+					olds.slice(fromOld, place).filter((_, k) => !gone.has(fromOld + k)),
+					news.slice(fromNew, n).filter(j => !moved.has(j))
+				]);
+				[fromOld, fromNew] = [place + 1, n + 1];
+			}
+			continue;
+		}
+
+		if (olds.length === news.length) {
+			news.forEach((j, n) => stays.set(j, olds[n]));
+		} else {
+			// Only repeated values, and not as many as before: the longest part that is equal, in the same order.
+			const common = commonPart(olds.map(i => old[i]), news.map(j => value[j]));
+			if (common.length > 0) {
+				let [fromOld, fromNew] = [0, 0];
+				for (const [n, m] of [...common, [olds.length, news.length]]) {
+					if (n < olds.length) {
+						stays.set(news[m], olds[n]);
+					}
+					todo.push([olds.slice(fromOld, n), news.slice(fromNew, m)]);
+					[fromOld, fromNew] = [n + 1, m + 1];
+				}
+			}
+		}
+	}
+
+	settle(old, value, stays, moved);
+	return { stays, moved };
+}
+
+/**
+ * What is left alone, before or after, looks for one that is equal. It can also take it from two that are different and
+ * were together only because of their position: no comment is lost while there is still a value it can be about.
+ */
+function settle(old: string[], value: string[], stays: Map<number, number>, moved: Map<number, number>): void {
+	const aloneOld = new Waiting(old);
+	const aloneNew = new Waiting(value);
+	const changedOld = new Waiting(old);
+	const changedNew = new Waiting(value);
+	const found = new Set(moved.values());
+	const partner = new Map<number, number>(); // old index -> new index, of those that have changed
+	for (const [j, i] of stays) {
+		found.add(i);
+		if (old[i] !== value[j]) {
+			partner.set(i, j);
+			changedOld.add(i);
+			changedNew.add(j);
+		}
+	}
+	const alone: { index: number; isNew: boolean }[] = [
+		...old.map((_, index) => ({ index, isNew: false })).filter(({ index }) => !found.has(index)),
+		...value.map((_, index) => ({ index, isNew: true })).filter(({ index }) => !stays.has(index) && !moved.has(index))
+	];
+	for (const { index, isNew } of alone) { // the loop also visits what is added on the way
+		const text = isNew ? value[index] : old[index];
+		let other = (isNew ? aloneOld : aloneNew).take(text);
+		if (other === undefined) {
+			const isStillChanged = isNew ? (i: number) => partner.has(i) : (j: number) => stays.has(j);
+			other = (isNew ? changedOld : changedNew).take(text, isStillChanged);
+			if (other !== undefined) {
+				const [i, j] = isNew ? [other, partner.get(other)!] : [stays.get(other)!, other];
+				stays.delete(j);
+				partner.delete(i);
+				alone.push(isNew ? { index: j, isNew } : { index: i, isNew });
+			}
+		}
+		if (other === undefined) {
+			(isNew ? aloneNew : aloneOld).add(index);
+		} else if (isNew) {
+			moved.set(index, other);
+		} else {
+			moved.set(other, index);
+		}
+	}
+}
+
+/** Positions that wait for another one with the same text. */
+class Waiting {
+	private readonly places = new Map<string, { list: number[]; next: number }>();
+
+	constructor(private readonly texts: string[]) { }
+
+	add(index: number): void {
+		const places = this.places.get(this.texts[index]);
+		if (places) {
+			places.list.push(index);
+		} else {
+			this.places.set(this.texts[index], { list: [index], next: 0 });
+		}
+	}
+	/** The first one, that does not wait any more. */
+	take(text: string, isValid: (index: number) => boolean = () => true): number | undefined {
+		const places = this.places.get(text);
+		while (places && places.next < places.list.length) {
+			const index = places.list[places.next++];
+			if (isValid(index)) {
+				return index;
+			}
+		}
+		return undefined;
+	}
+}
+
+/** The positions of the longest sequence of growing numbers. */
+function longestGrowing(numbers: number[]): Set<number> {
+	// `ends[n]` is where the best sequence of length n + 1 ends: the one with the smallest number, so that it can be
+	// continued by most.
+	const ends: number[] = [];
+	const previous: number[] = [];
+	numbers.forEach((number, position) => {
+		let low = 0;
+		let high = ends.length;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (numbers[ends[middle]] < number) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		previous[position] = low > 0 ? ends[low - 1] : -1;
+		ends[low] = position;
+	});
+	const longest = new Set<number>();
+	for (let position = ends.length > 0 ? ends[ends.length - 1] : -1; position >= 0; position = previous[position]) {
+		longest.add(position);
+	}
+	return longest;
+}
+
+/**
+ * The longest list of equal elements in the same order: positions in the first one and in the second one. Exported for
+ * the tests.
+ */
+export function commonPart(old: string[], value: string[]): [number, number][] {
+	const width = value.length + 1;
+	if ((old.length + 1) * width > 4e6) {
+		return []; // too many to compare each one with each other: they are taken as different
+	}
+	const longest = new Uint32Array((old.length + 1) * width);
+	for (let i = old.length - 1; i >= 0; i--) {
+		for (let j = value.length - 1; j >= 0; j--) {
+			longest[i * width + j] = old[i] === value[j]
+				? longest[(i + 1) * width + j + 1] + 1
+				: Math.max(longest[(i + 1) * width + j], longest[i * width + j + 1]);
+		}
+	}
+	const common: [number, number][] = [];
+	for (let i = 0, j = 0; i < old.length && j < value.length;) {
+		if (old[i] === value[j]) {
+			common.push([i++, j++]);
+		} else if (longest[(i + 1) * width + j] >= longest[i * width + j + 1]) {
+			i++;
+		} else {
+			j++;
+		}
+	}
+	return common;
 }

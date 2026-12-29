@@ -7,7 +7,10 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../main.js';
-import { edited } from '../impl/keep-comments.js';
+import { commonPart, edited } from '../impl/keep-comments.js';
+import { Lines, readBox, readStyle, writeBox } from '../impl/layout.js';
+import { addSlots, newItem, removeSlot } from '../impl/pieces.js';
+import { parseTreeStrict } from '../impl/strict.js';
 import { Random, rounds } from './random.js';
 
 /** The lines of a text, without the indentation they have in this file. */
@@ -200,7 +203,7 @@ suite('the rules about comments', () => {
 			}
 		`, [
 			{ path: ['host'], text: '// about the host' },
-			{ path: ['host'], text: '/* on every\n       interface */' }
+			{ path: ['host', 'any'], text: '/* on every\n       interface */' }
 		]);
 		gives(setValue('{ "a": [\n  1, // one\n  2, // two\n  3\n] }', ['a'], [1, 7, 8, 3]), '{ "a": [\n  1, // one\n  7,\n  8,\n  3\n] }',
 			[{ path: ['a', 1], text: '// two' }]);
@@ -227,7 +230,7 @@ suite('the rules about comments', () => {
 			  // agreed with the customer
 			  "maxHits": 5
 			}
-		`);
+		`, [{ path: ['retryAfter'], text: '// seconds' }]); // it may have been renamed to "burst"
 	});
 
 	test('7. a key written twice is refused, not chosen', () => {
@@ -344,7 +347,7 @@ suite('setValue', () => {
 		assert.throws(() => setValue('[1]', [2], 2), /The root has 1 elements: the next one is 1, not 2/);
 		assert.throws(() => setValue('{}', ['a', 1], 2), /\["a"\] does not exist: the first element of a new array is 0, not 1/);
 		assert.throws(() => setValue('{ "a": 1 }', ['z'], 2, { after: 'x' }), /\["x"\] does not exist: nothing can be put next to it/);
-		assert.throws(() => setValue('{ "a": 1 }', ['z'], 2, { after: 'a', before: 'a' }), /only one of/);
+		assert.throws(() => setValue('{ "a": 1 }', ['z'], 2, { after: 'a', before: 'a' } as any), /only one of/);
 		const paths: any[] = ['a', [-1], [1.5], [null], [['a']], undefined];
 		for (const path of paths) {
 			const error = { name: 'TypeError', message: /^A path is an array of keys/ };
@@ -507,7 +510,7 @@ suite('texts and values of any kind', () => {
 		const deep = (levels: number) => '['.repeat(levels) + ']'.repeat(levels);
 		const path = Array.from({ length: 501 }, () => 0);
 		assert.strictEqual(insertValue(deep(501), path, 1).text, '['.repeat(501) + '1' + ']'.repeat(501));
-		assert.throws(() => parseStrict(deep(100_000)), RangeError);
+		assert.throws(() => parseStrict(deep(100_000)), { name: 'SyntaxError', code: 'TooDeep' });
 	});
 
 	test('long texts do not take long, however they are laid out', () => {
@@ -547,9 +550,9 @@ suite('found by the random tests', () => {
 	});
 
 	test('a comment is never both declared and still there', () => {
-		const text = '[\n  1,\n  2\n  , // two\n  3\n]'; // the comma is on another line
+		const text = '[\n  1,\n  2 // two\n  , 3 // three\n]'; // the comma is on another line
 		const { text: after, droppedComments } = setValue(text, [], [1, 9]);
-		assert.deepStrictEqual([after.includes('// two'), droppedComments], [false, [{ path: [1], text: '// two' }]]);
+		assert.deepStrictEqual([/two|three/.test(after), droppedComments], [false, [{ path: [1], text: '// two' }, { path: [2], text: '// three' }]]);
 	});
 });
 
@@ -572,5 +575,159 @@ suite('keys that need care', () => {
 
 	test('the same key, written with an escape', () => {
 		gives(setValue('{ "\\u0061": 1 }', ['a'], 2), '{ "\\u0061": 2 }');
+	});
+});
+
+suite('found by breaking the code on purpose', () => {
+
+	test('what is missing is created, with objects and arrays', () => {
+		assert.strictEqual(setValue('{ "z": 1 }', ['a', 0], 1).text, '{ "z": 1, "a": [1] }');
+		assert.strictEqual(setValue('{ "z": 1 }', ['a', 0, 'b', 'c'], 1).text, '{ "z": 1, "a": [{ "b": { "c": 1 } }] }');
+		assert.strictEqual(setValue('[[1]]', [1, 'b', 0], 2).text, '[[1], { "b": [2] }]');
+	});
+
+	test('a value at the very start of its line', () => {
+		assert.strictEqual(setValue('{\n    "a":\n{}\n}', ['a', 'b'], 1).text, '{\n    "a":\n{\n    "b": 1\n}\n}');
+		assert.strictEqual(setValue('{\n    "a":\n[\n1\n]\n}', ['a'], { b: 1 }).text, '{\n    "a":\n{\n    "b": 1\n}\n}');
+	});
+
+	test('only insertValue is told about -1', () => {
+		const hint = /only insertValue takes -1/;
+		assert.throws(() => setValue('[1]', [-1], 1), hint);
+		assert.throws(() => removeValue('[1]', [-1]), hint);
+		assert.throws(() => setValue('[1]', [1.5], 1), (error: Error) => !hint.test(error.message));
+	});
+
+	test('the elements in any other order: the text is the same, with its lines in that order', () => {
+		for (let seed = 1; seed <= rounds(1500); seed++) {
+			const random = new Random(seed * 1299673);
+			const commaFirst = random.once(2);
+			const trailingComma = !commaFirst && random.once(2);
+			const elements = Array.from({ length: 2 + random.below(5) }, (_, i) => ({
+				value: random.pick([`${i}`, `"${i}"`, `{ "id": ${i} }`, `[\n      ${i}\n    ]`]),
+				above: random.once(3) ? [`// above ${i}`] : [],
+				before: random.pick(['', '', `/* before ${i} */ `, `/* before\n ${i} */ `]),
+				beside: random.once(3) ? ` // beside ${i}` : ''
+			}));
+			const write = (list: typeof elements) => `[\n${list.map(({ value, above, before, beside }, i) =>
+				[...above.map(line => `    ${line}\n`), commaFirst && i > 0 ? '  , ' : '    ', before, value, commaFirst || (i === list.length - 1 && !trailingComma) ? '' : ',', beside].join('')
+			).join('\n')}\n]`;
+			const next = random.once(4) ? [...elements].reverse() : [...elements].sort(() => random.below(3) - 1);
+			if (write(next) !== write(elements)) {
+				gives(setValue(write(elements), [], next.map(({ value }) => JSON.parse(value))), write(next));
+			}
+		}
+	});
+
+	test('the comma after the last one stays, wherever it is', () => {
+		const alone = '[\n  1, // one\n  2 // two\n  // tail\n  ,\n]';
+		gives(removeValue(alone, [1]), '[\n  1, // one\n  // tail\n  \n]');
+		gives(insertValue(alone, [-1], 3), '[\n  1, // one\n  2, // two\n  3,\n  // tail\n  \n]');
+		gives(removeValue('[\n  1 // one\n  , 2,\n]', [1]), '[\n  1, // one\n]');
+		gives(removeValue('[\n  1\n  , 2,\n]', [1]), '[\n  1,\n]');
+		gives(removeValue('[1 /* one */\n, 2,]', [1]), '[1 /* one */,]');
+		gives(removeValue('[\n  1 /* one */\n  , 2,\n]', [1]), '[\n  1, /* one */\n]');
+	});
+
+	test('commas in the most unlikely places', () => {
+		gives(removeValue('[1 /* one */\n, 2, 3]', [1]), '[1, /* one */\n3]');
+		gives(insertValue('[1\n  , 2, 3]', [-1], 4), '[1\n  , 2, 3, 4]');
+		gives(insertValue('[\n    1\n,   2\n]', [-1], 3), '[\n    1\n,   2\n,   3\n]');
+		gives(insertValue('[\n  1\n  ,2\n]', [-1], 3), '[\n  1\n  ,2\n  ,3\n]');
+		gives(insertValue('[\n  1\n  , /* two */ 2\n]', [-1], 3), '[\n  1\n  , /* two */ 2\n  , 3\n]');
+		gives(removeValue('[\n    1\n  , // a\n\n    // b\n\n    2\n]', [0]), '[\n    // a\n    // b\n    2\n]');
+		gives(removeValue('[\n    1\n  , /* a */ /* b */ 2\n]', [0]), '[\n    /* a */ /* b */ 2\n]');
+	});
+
+	test('the part in common is the longest', () => {
+		for (let seed = 1; seed <= rounds(2000); seed++) {
+			const random = new Random(seed * 1299647);
+			const [old, value] = [0, 1].map(() => Array.from({ length: random.below(8) }, () => random.pick(['a', 'b', 'c'])));
+			const common = commonPart(old, value);
+			common.forEach(([i, j], n) => assert.ok(old[i] === value[j] && (n === 0 || (i > common[n - 1][0] && j > common[n - 1][1]))));
+			let longest = 0;
+			for (let mask = 0; mask < 1 << old.length; mask++) { // all the ways to leave something out
+				const some = old.filter((_, i) => mask & 1 << i);
+				let next = 0;
+				value.forEach(item => { next += item === some[next] ? 1 : 0; });
+				longest = next === some.length ? Math.max(longest, some.length) : longest;
+			}
+			assert.strictEqual(common.length, longest, `${old} ${value}`);
+		}
+	});
+
+	test('new values are in line with those that are there, whatever the rest of the text does', () => {
+		gives(setValue('{\n  "a": {\n        "x": 1\n  }\n}', ['a', 'y'], 2), '{\n  "a": {\n        "x": 1,\n        "y": 2\n  }\n}');
+		gives(insertValue('{\n  "a": [\n        1\n  ]\n}', ['a', 0], 0), '{\n  "a": [\n        0,\n        1\n  ]\n}');
+		gives(setValue('{\n  "a": { "x": 1, // x\n        "z": 3\n  }\n}', ['a', 'y'], 2, { after: 'x' }), '{\n  "a": { "x": 1, // x\n        "y": 2,\n        "z": 3\n  }\n}');
+		// a comment on several lines, before the value: what is inside of it is not where the line starts
+		gives(setValue('{\n    /* a\nb */ "o": {\n        "x": 1\n    }\n}', ['o', 'y'], [1]), '{\n    /* a\nb */ "o": {\n        "x": 1,\n        "y": [\n            1\n        ]\n    }\n}');
+		gives(setValue('{\n    "z": 0,\n    /* a\nb */ "o": [\n    ]\n}', ['o', 0], 1), '{\n    "z": 0,\n    /* a\nb */ "o": [\n        1\n    ]\n}');
+		gives(insertValue('[\n    /* a\nb */ 1,\n    2\n]', [1], 3), '[\n    /* a\nb */ 1,\n    3,\n    2\n]');
+		gives(insertValue('{\n  "a": [\n        1\n      , 2\n  ]\n}', ['a', 1], 0), '{\n  "a": [\n        1\n      , 0\n      , 2\n  ]\n}');
+	});
+
+	test('what is new goes in the place of what goes away', () => {
+		const text = '[\n  1,\n\n  // section\n\n  2,\n\n  // another\n\n  3\n\n  // end\n]';
+		gives(setValue(text, [], [9, 3]), '[\n  // section\n\n  9,\n\n  // another\n\n  3\n\n  // end\n]');
+		gives(setValue(text, [], [7, 8]), '[\n  // section\n\n  // another\n\n  7,\n  8\n\n  // end\n]');
+		const object = '{\n  "host": "x",\n\n  // ---- Database ----\n\n  // which one\n  "dbname": "y",\n  "port": 1\n}';
+		gives(setValue(object, [], { host: 'x', database: 'y', port: 1 }), object.replace('  // which one\n', '').replace('dbname', 'database'), [{ path: ['dbname'], text: '// which one' }]);
+		gives(setValue(object, [], { host: 'x', database: 'y' }), object.replace('  // which one\n', '').replace('dbname', 'database').replace(',\n  "port": 1', ''), [{ path: ['dbname'], text: '// which one' }]);
+		gives(setValue(object, [], { server: 'x', dbname: 'y', port: 1 }), object.replace('host', 'server'));
+		gives(setValue(text, [], [1, 9]), '[\n  1,\n\n  // section\n\n  // another\n\n  9\n\n  // end\n]');
+	});
+
+	test('removing and adding, in any order, leaves the same comments of nobody', () => {
+		const text = '{\n  // s0\n\n  "a": 1, // a\n\n  // s1\n\n  "b": 2, "c": 3,\n\n  // s2\n\n  "d": 4 // d\n\n  // s3\n}';
+		for (let seed = 1; seed <= rounds(200); seed++) {
+			const random = new Random(seed * 1299689);
+			const [root, lines] = [parseTreeStrict(text), new Lines(text)];
+			const box = readBox(text, root, lines);
+			const left = ['a', 'b', 'c', 'd'];
+			let count = 0;
+			for (const slot of [...box.slots].sort(() => random.below(3) - 1)) {
+				const at = left.indexOf(slot.name!);
+				removeSlot(box, slot);
+				left.splice(at, 1);
+				if (random.once(2)) {
+					// next to one of those that are still there, if any
+					const near = random.pick([undefined, ...box.slots.filter(({ name }) => left.includes(name!))]) || box.first;
+					const side = random.pick(['before', 'after'] as const);
+					const name = `new ${count++}`;
+					addSlots(box, { slot: near, side }, [newItem(name, 0)], readStyle(text, root, lines));
+					left.splice(near ? left.indexOf(near.name!) + (side === 'after' ? 1 : 0) : 0, 0, name);
+				}
+				const now = writeBox(box);
+				assert.deepStrictEqual(Object.keys(parseStrict(now)), left, now);
+				assert.deepStrictEqual(now.match(/\/\/ s\d/g), ['// s0', '// s1', '// s2', '// s3'], now);
+			}
+		}
+	});
+
+	test('values that contain themselves, or that are only too deep', () => {
+		const object: any = { a: 1 };
+		object.b = object;
+		const array: any[] = [1];
+		array.push(array);
+		const both: any = { list: [] };
+		both.list.push(both);
+		for (const value of [object, array, both, { x: array }]) {
+			assert.throws(() => setValue('{}', ['a'], value), { code: 'InvalidValue', message: /contains itself/ });
+		}
+		const shared = { x: [1] };
+		assert.strictEqual(setValue('{ "z": 1 }', ['a'], [shared, shared]).text, '{ "z": 1, "a": [{ "x": [1] }, { "x": [1] }] }'); // twice is fine
+		let deep: any = 1;
+		for (let i = 0; i < 100_000; i++) {
+			deep = i % 2 ? [deep] : { a: deep };
+		}
+		assert.throws(() => setValue('{}', ['a'], deep), { code: 'InvalidValue', message: /more than 1000 levels/ });
+		assert.ok(parseStrict(`[[], {}, ${'['.repeat(999)}${']'.repeat(999)}]`)); // more than 1000 brackets, but not more than 1000 levels
+	});
+
+	test('a key written twice does not matter, if nobody changes it', () => {
+		assert.strictEqual(setValue('{ "a": 1, "a": 2, "b": 1 }', [], { a: 2, b: 3 }).text, '{ "a": 1, "a": 2, "b": 3 }');
+		assert.strictEqual(setValue('{ "a": 1, "a": 2 }', [], { a: 2, b: 3 }).text, '{ "a": 1, "a": 2, "b": 3 }');
+		assert.throws(() => setValue('{ "a": 1, "a": 2, "b": 1 }', [], { b: 1 }), { code: 'DuplicateKey' });
 	});
 });

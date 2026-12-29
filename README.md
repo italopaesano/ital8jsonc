@@ -6,7 +6,9 @@ uses in its settings files.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> **Work in progress, not on npm yet.** The names of the functions can still change.
+```
+npm install ital8jsonc
+```
 
 ```js
 import { setValue } from 'ital8jsonc';
@@ -74,6 +76,9 @@ parse('{ "requiresAuth": tru }');
 error is a `SyntaxError` with `code`, `offset`, `line` and `column`. To accept less, use the options of `parse`:
 `{ allowTrailingComma: false, allowUnquotedKeys: false, disallowComments: true }` is plain JSON.
 
+Objects and arrays can be up to 1000 levels, one inside the other. `parse` has no such limit: a text made on purpose can
+make it fill the stack.
+
 Changing a text
 ---------------
 
@@ -103,6 +108,67 @@ delete config.debug;
 setValue(text, [], config).text;   // the rest is as it was, comments included
 ```
 
+The order of the keys is not a difference: those that are already in the text stay where they are. A new key goes after the
+one that comes before it in the new value. If something goes away right there, it takes its place: it can be the same thing
+with another name.
+
+The other three, on this text:
+
+```js
+const rules = `{
+  "rules": [
+    "/admin", // only for us
+    "/old"
+  ],
+  // to be removed in 2027
+  "legacy": true
+}`;
+```
+
+```js
+insertValue(rules, ['rules', 1], '/api').text;      // before "/old"; -1 is the end
+// {
+//   "rules": [
+//     "/admin", // only for us
+//     "/api",
+//     "/old"
+//   ],
+//   // to be removed in 2027
+//   "legacy": true
+// }
+
+removeValue(rules, ['legacy']).text;                // its comment goes with it, and the comma that is not needed
+// {
+//   "rules": [
+//     "/admin", // only for us
+//     "/old"
+//   ]
+// }
+
+renameKey(rules, ['legacy'], 'compatible').text;    // the rest is the same text
+```
+
+When something cannot be done, they throw, and there is no new text. The message is for people, and can change; `code` is
+for programs:
+
+| `code` | Type | When |
+|---|---|---|
+| `InvalidText` | `TypeError` | The text is not a string: for example, it is a file that was read without `'utf8'` |
+| `InvalidPath` | `TypeError` | The path is not made of keys and indexes, or it is empty where something is needed |
+| `InvalidValue` | `TypeError` | JSON cannot write the value: a function, `NaN`, a `Map`, an object that contains itself… |
+| `InvalidOptions` | `TypeError` | An option that does not exist, `before` and `after` together, or one of them in an array |
+| `PathNotFound` | `Error` | Something is to be put inside, or next to, what does not exist |
+| `NotAContainer` | `Error` | A key inside an array, an index inside an object, or anything inside a number |
+| `IndexOutOfRange` | `RangeError` | It would leave a hole in the array |
+| `KeyExists` | `Error` | `insertValue` or `renameKey` would write a key that is already there |
+| `DuplicateKey` | `Error` | The key is written twice in the text: see rule 7 |
+| `TooDeep`, and [those of the parser](./src/main.ts) | `SyntaxError` | The text itself is wrong: the same error as `parseStrict` |
+
+```js
+setValue('{ "port": 8080 }', ['port', 'number'], 1);
+// Error: ["port"] is not an object: it cannot contain "number"
+```
+
 ### Who owns a comment
 
 ```jsonc
@@ -118,17 +184,35 @@ setValue(text, [], config).text;   // the rest is as it was, comments included
  1. The comments right above a key are its own.
  2. The comment beside a value, on the same line, is its own. Between two values on one line, the comma decides.
  3. An empty line separates: what is above it is of nobody, and stays where it is.
- 4. The comment beside a `{` or a `[` is of the object, or of the array.
- 5. The same holds for the elements of an array. An element that changes place takes its comments along.
+ 4. The comment beside a `{` or a `[` is of the object, or of the array, if the line ends there. If a value follows on the
+    same line, it is of that value.
+ 5. The same holds for the elements of an array. An element that changes place takes its comments along. Among equal
+    elements there is no way to tell which one has moved: they are taken as staying in their place, if they can.
  6. What cannot be kept is in `droppedComments`. It happens when a value with comments inside is replaced by something of
-    another type, or when the elements of an array change so much that there is no way to tell which is which. The comments
-    of what *you* remove go away with it, and are not listed.
+    another type. And when `setValue` finds that something is gone while something new has come: it may be the same thing
+    with another name. If you only remove, the comments go away with what they were about, and are not listed.
  7. If a key is written twice in the same object, it is refused: there is no way to know which one you mean.
- 8. The new text is read again before you get it. If it did not say exactly what you asked, you would get an error.
- 9. New text is written as the rest: line breaks, indentation, last comma, quotes around the keys.
+ 8. The new text is read again before you get it. If it did not say exactly what you asked, you would get an error, with
+    the code `InternalError`.
+ 9. New text is written as the rest: line breaks, indentation, last comma, commas at the start of the line, quotes around
+    the keys.
 
-One limit: a comma at the start of a line, instead of at the end of the line before, may leave the comment that follows it
-below its value instead of beside it.
+Compared with jsonc-parser
+--------------------------
+
+On the 17 [test files](./src/test/files) that have quotes around their keys, removing each value and adding one to each
+object and array, with `modify` and the same options:
+
+| | jsonc-parser 3.3.1 | jsonc-parser 4.0.0-next.2 | ital8jsonc |
+|---|---|---|---|
+| Values removed | 692 | 692 | 692 |
+| … the text can no longer be read, or says something else | 22 | 5 | 0 |
+| … comments lost, or left to something else, by the rules above | 155 | 155 | 0 |
+| Values added | 204 | 204 | 204 |
+| … the comment of the last value goes to the new one | 17 | 17 | 0 |
+
+`jsonc-parser` is still what you want to read and format JSON with comments, and to work on it in an editor: here it is, with
+the same names. It never promised to know whose a comment is.
 
 API
 ---
@@ -137,7 +221,12 @@ These are the functions that come from `jsonc-parser`.
 
 `modify` follows the same rules about comments when it adds or removes something. It has two habits of its own: an object
 that becomes empty stays on two lines, and removing the last value also removes the last comma. When it *changes* an object
-or an array it writes it all again, without the comments inside: use `setValue` to keep them.
+or an array it writes it all again, without the comments inside: use `setValue` to keep them. With `formattingOptions` it
+also lays out the lines around the change: a comment between two values on one line can end up beside the other one.
+
+`modify`, `format`, `getLocation` and `stripComments` accept keys without quotes. `parse`, `parseTree` and `visit` accept
+them only with the option `allowUnquotedKeys`. For all of these, a byte order mark is an error at the start of the text:
+only `parseStrict` and the four functions above know what it is.
 
 ### Scanner:
 ```typescript
@@ -201,6 +290,10 @@ export interface JSONScanner {
 export interface ParseOptions {
     disallowComments?: boolean;
     allowTrailingComma?: boolean;
+    /**
+     * Accepts object keys without quotes, when they are identifiers: `{ port: 3000 }`.
+     */
+    allowUnquotedKeys?: boolean;
     allowEmptyContent?: boolean;
 }
 /**
@@ -364,7 +457,7 @@ export function getNodeValue(node: Node): any;
  * @returns The edit operations describing the formatting changes to the original document following the format described in {@linkcode EditResult}.
  * To apply the edit operations to the input, use {@linkcode applyEdits}.
  */
-export function format(documentText: string, range: Range, options: FormattingOptions): EditResult;
+export function format(documentText: string, range: Range | undefined, options: FormattingOptions): EditResult;
 
 /**
  * Computes the edit operations needed to modify a value in the JSON document.
@@ -438,17 +531,25 @@ export interface Range {
  */
 export interface FormattingOptions {
     /**
-     * If indentation is based on spaces (`insertSpaces` = true), then what is the number of spaces that make an indent?
+     * If indentation is based on spaces (`insertSpaces` = true), the number of spaces that make an indent.
      */
-    tabSize: number;
+    tabSize?: number;
     /**
      * Is indentation based on spaces?
      */
-    insertSpaces: boolean;
+    insertSpaces?: boolean;
     /**
-     * The default 'end of line' character
+     * The default 'end of line' character. If not set, '\n' is used as default.
      */
-    eol: string;
+    eol?: string;
+    /**
+     * If set, will add a new line at the end of the document.
+     */
+    insertFinalNewline?: boolean;
+    /**
+     * If true, will keep line positions as is in the formatting
+     */
+    keepLines?: boolean;
 }
 
 /**

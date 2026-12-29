@@ -1,15 +1,22 @@
 # ital8jsonc
 
-0.1.0, not released yet
+0.1.0 2026-12-29
 =================
 - first version of the fork, from `jsonc-parser` at commit `edc18ef` (after `4.0.0-next.2`).
 - new functions that change a text and keep its comments: `setValue`, `insertValue`, `removeValue`, `renameKey`.
 - new function `parseStrict`: it throws on a broken text, instead of giving back a part of it.
-- new option `ParseOptions.allowUnquotedKeys`: accepts `{ port: 8080 }`. Off by default.
+- new option `ParseOptions.allowUnquotedKeys`: accepts `{ port: 8080 }`. Off by default. `modify`, `format` and `getLocation`
+  accept those keys without asking.
+- the errors of the new functions have a `code`: the types are `JsoncSyntaxError` and `JsoncEditError`.
 - `modify` keeps the comments of properties and array elements when it adds or removes one, and no longer gives a broken
   text when it removes the only property, or one that is followed by the bracket on the same line.
 - `modify`, when it cannot add something, calls it by its name: it said "index" for a property, and "property" for an index.
+- `modify` no longer writes `undefined`, when asked to remove the element `-1`, nor breaks a text that ends right after a key.
+- `modify` on a text without its last bracket no longer takes the one of the value before it, and keeps the comments.
 - `format` no longer breaks a comment on several lines when the range starts inside it.
+- `format`, `modify` and `applyEdits` take a time that grows with the length of the text, and no longer with its square.
+- `ScanError`, `SyntaxKind` and `ParseErrorCode` are plain enums in the types: with `isolatedModules`, TypeScript refused
+  to use them.
 - fixes from pull requests that are waiting in `jsonc-parser`, with thanks to their authors:
   - 133 (RKS), 147 (Pharex38) and 166 (Ath404): comments and commas around a removed or added property;
   - 139 (Jake Wang): removing an array element that does not exist is an error, and no longer removes another one;

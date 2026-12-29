@@ -14,12 +14,14 @@ import { Random, rounds } from './random.js';
 // It does not touch any text: it keeps a document as data, where each comment is stored in the thing it belongs to,
 // changes the data, and writes everything again from scratch. The library must give the same text, to the character.
 
-interface Style { eol: string; unit: string; trailingComma: boolean; compact: boolean; bareKeys: boolean }
+interface Style { eol: string; unit: string; trailingComma: boolean; compact: boolean; bareKeys: boolean; commaFirst: boolean }
 
 type Value = string | Container; // a string is a scalar, as it is written
 interface Container {
 	isArray: boolean;
 	multiline: boolean;
+	/** Whether it is written with the commas at the start of the lines. The library never does it on its own. */
+	commaFirst?: boolean;
 	/** The comment on the line of the opening bracket. */
 	open: string;
 	entries: (Child | Free)[];
@@ -63,9 +65,10 @@ function writeValue(value: Value, indent: string, style: Style): string {
 		const emptyLine = previous && [previous, entry].some(e => !isChild(e) && e.isSection);
 		text += style.eol + (emptyLine ? style.eol : '');
 		if (isChild(entry)) {
-			const comma = entry !== last || style.trailingComma ? ',' : '';
-			text += [...entry.lead, (value.isArray ? '' : writeKey(entry.key, style)) + writeValue(entry.value, inner, style)]
-				.map(line => inner + line).join(style.eol) + comma + (entry.trail && ' ' + entry.trail);
+			const line = (value.isArray ? '' : writeKey(entry.key, style)) + writeValue(entry.value, inner, style);
+			const first = value.commaFirst && entry !== children(value)[0] ? inner.substring(2) + ', ' : inner;
+			const comma = !value.commaFirst && (entry !== last || style.trailingComma) ? ',' : '';
+			text += entry.lead.map(comment => inner + comment + style.eol).join('') + first + line + comma + (entry.trail && ' ' + entry.trail);
 		} else {
 			text += entry.free.map(line => inner + line).join(style.eol);
 		}
@@ -83,7 +86,7 @@ class Maker {
 	constructor(readonly random: Random, readonly style: Style) { }
 
 	comment(kind: 'line' | 'inline'): string {
-		const id = `#${this.comments++}`;
+		const id = `#${this.comments++}.`; // with a dot: no one is the start of another
 		const tricky = this.random.pick(['', ' "a": 1,', ' }', ' ]', ' {', ' it\'s', ' "', ' ,']);
 		if (kind === 'inline' || this.random.once(3)) {
 			const long = kind === 'line' && this.random.once(3) ? this.style.eol + '   more' : '';
@@ -96,6 +99,7 @@ class Maker {
 		const isArray = random.once(3);
 		const keys = random.list(4, () => random.pick(KEYS)).filter((key, i, all) => all.indexOf(key) === i);
 		const value: Container = { isArray, multiline, open: multiline && random.once(4) ? this.comment('line') : '', entries: [] };
+		value.commaFirst = multiline && this.style.commaFirst;
 		for (const key of keys) {
 			if (multiline && random.once(4)) {
 				value.entries.push({ free: this.lines(2), isSection: true });
@@ -166,19 +170,36 @@ function allContainers(value: Value, path: JSONPath = []): { container: Containe
 	return [{ container: value, path }, ...children(value).flatMap((child, i) => allContainers(child.value, [...path, value.isArray ? i : child.key]))];
 }
 
-function commentsOf(value: Value): string[] {
-	return typeof value === 'string' ? [] : [value.open, ...value.entries.flatMap(entry =>
-		isChild(entry) ? [...entry.lead, ...commentsOf(entry.value), entry.trail] : entry.free)].filter(comment => comment);
+/** All the comments of a value, each one with the path of what it is about. */
+function commentsOf(value: Value, path: JSONPath): DroppedComment[] {
+	if (typeof value === 'string') {
+		return [];
+	}
+	const own = (texts: string[], where: JSONPath) => texts.filter(text => text).map(text => ({ path: where, text }));
+	let index = 0;
+	return [...own([value.open], path), ...value.entries.flatMap(entry =>
+		isChild(entry) ? commentsOfChild(entry, [...path, value.isArray ? index++ : entry.key]) : own(entry.free, path))];
+}
+
+function commentsOfChild(child: Child, path: JSONPath): DroppedComment[] {
+	const own = (texts: string[]) => texts.filter(text => text).map(text => ({ path, text }));
+	return [...own(child.lead), ...commentsOf(child.value, path), ...own([child.trail])];
 }
 
 function insertEntry(container: Container, child: Child, next: { before?: Child; after?: Child }): void {
 	const { entries } = container;
+	if (children(container).length <= 1) {
+		container.commaFirst = false;
+	}
 	const at = next.before ? entries.indexOf(next.before) : next.after ? entries.indexOf(next.after) + 1 : 0;
 	entries.splice(at, 0, child);
 }
 
 function removeEntry(container: Container, child: Child, inMultiline: boolean): void {
 	container.entries.splice(container.entries.indexOf(child), 1);
+	if (children(container).length <= 1) {
+		container.commaFirst = false; // with one value there is no comma to see
+	}
 	if (container.entries.length === 0 && !container.open) {
 		container.multiline = inMultiline;
 	}
@@ -186,29 +207,43 @@ function removeEntry(container: Container, child: Child, inMultiline: boolean): 
 
 /** Makes a container say what the value says. Arrays must be already equal: they have a test of their own. */
 function setObject(container: Container, value: Record<string, unknown>, inMultiline: boolean, path: JSONPath, dropped: DroppedComment[]): void {
+	const original: Container = JSON.parse(JSON.stringify(container)); // new values are written as those that were there at the start
 	for (const child of children(container)) {
 		if (hasOwn(value, child.key)) {
 			setChild(container, child, value[child.key], [...path, child.key], dropped);
 		}
 	}
-	// New keys that are one after the other go in together: they all look at the same neighbour.
 	let neighbour: Child | undefined;
 	let previous: Child | undefined;
-	let known = children(container);
+	const known = children(container);
+	const somethingNew = Object.keys(value).some(key => !known.some(child => child.key === key));
+	const keys = Object.keys(value);
+	const atEnd = 1 + Math.max(...keys.map((key, i) => known.some(child => child.key === key) ? i : -1));
 	for (const [key, item] of Object.entries(value)) {
 		let child = children(container).find(c => c.key === key);
+		if (atEnd > 0 && key === keys[atEnd]) { // from here on they are all new: they go at the end of the text, too
+			previous = known.filter(c => hasOwn(value, c.key)).pop()!;
+			neighbour = children(original).find(c => c.key === previous!.key);
+		}
 		if (!child) {
-			const near = neighbour || known[0];
-			child = { key, value: newValue({ ...container, entries: known }, near, item), lead: [], trail: '' };
+			// in the place of those that go away there
+			const all = children(container);
+			for (let i = previous ? all.indexOf(previous) + 1 : 0; i < all.length && !hasOwn(value, all[i].key); i++) {
+				previous = all[i];
+				neighbour = children(original).find(c => c.key === previous!.key);
+			}
+			child = { key, value: newValue(original, neighbour || children(original)[0], item), lead: [], trail: '' };
 			insertEntry(container, child, previous ? { after: previous } : { before: known[0] });
 		} else {
-			neighbour = child;
-			known = children(container);
+			neighbour = children(original).find(c => c.key === key);
 		}
 		previous = child;
 	}
 	for (const child of children(container)) {
 		if (!hasOwn(value, child.key)) {
+			if (somethingNew) {
+				dropped.push(...commentsOfChild(child, [...path, child.key])); // it may have been renamed
+			}
 			removeEntry(container, child, inMultiline);
 		}
 	}
@@ -223,12 +258,14 @@ function setChild(container: Container, child: Child, value: unknown, path: JSON
 		setObject(old, value as Record<string, unknown>, container.multiline, path, dropped);
 		return;
 	}
-	dropped.push(...commentsOf(old).map(text => ({ path, text })));
-	child.value = fromPlain(value, container.multiline);
+	dropped.push(...commentsOf(old, path));
+	// what was on one line stays on one line
+	const wasOnOneLine = typeof old !== 'string' && children(old).length > 0 && !old.multiline;
+	child.value = fromPlain(value, container.multiline && !wasOnOneLine);
 }
 
 function plainOf(value: Value): unknown {
-	return parseStrict(writeValue(value, '', { eol: '\n', unit: ' ', trailingComma: false, compact: false, bareKeys: false }));
+	return parseStrict(writeValue(value, '', { eol: '\n', unit: ' ', trailingComma: false, compact: false, bareKeys: false, commaFirst: false }));
 }
 
 /** A new value next to others: on one line if the nearest of the same kind is, and is at least as deep. */
@@ -259,8 +296,13 @@ function eachDocument(count: number, run: (maker: Maker, document: Container, te
 			unit: random.pick(['  ', '    ', '\t']),
 			trailingComma: random.once(2),
 			compact: random.once(5),
-			bareKeys: random.once(3)
+			bareKeys: random.once(3),
+			commaFirst: false
 		};
+		if (random.once(4)) {
+			// `  , "b": 2`: there is no last comma, and two spaces make place for the comma
+			Object.assign(style, { commaFirst: true, trailingComma: false, unit: random.pick(['  ', '    ']) });
+		}
 		const maker = new Maker(random, style);
 		const document = maker.document();
 		run(maker, document, writeValue(document, '', style));
@@ -276,11 +318,11 @@ function compare(name: string, before: string, run: () => EditedText, expected: 
 		thrown = error;
 	}
 	const wanted = writeValue(expected, '', style);
-	const list = (some: DroppedComment[]) => some.map(comment => JSON.stringify(comment)).sort().join(); // in any order
-	const sameDropped = result && list(result.droppedComments) === list(dropped);
+	const inOrder = [...dropped].sort((a, b) => before.indexOf(a.text) - before.indexOf(b.text)); // the order of the text
+	const sameDropped = result && JSON.stringify(result.droppedComments) === JSON.stringify(inOrder);
 	if (!result || result.text !== wanted || !sameDropped) {
 		throw new Error([name, 'from:', before, 'expected:', wanted, 'got:', result ? result.text : String(thrown),
-			`dropped, expected: ${JSON.stringify(dropped)}`, `dropped, got: ${JSON.stringify(result && result.droppedComments)}`].join('\n'));
+			`dropped, expected: ${JSON.stringify(inOrder)}`, `dropped, got: ${JSON.stringify(result && result.droppedComments)}`].join('\n'));
 	}
 }
 
