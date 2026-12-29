@@ -9,7 +9,7 @@ import { suite, test } from 'node:test';
 import { applyEdits, createScanner, format, insertValue, JSONPath, modify, Node, parseStrict, removeValue, setValue, SyntaxKind } from '../main.js';
 import { commentsIn, countBreaks, readBox } from '../impl/layout.js';
 import { parseTreeStrict } from '../impl/strict.js';
-import { Random } from './random.js';
+import { Random, rounds } from './random.js';
 
 // Texts laid out in the worst possible way: comments and line breaks anywhere they are allowed, commas at the start of
 // the line, several values on a line. There is no right layout to compare with, but whatever a comment was about
@@ -71,7 +71,7 @@ function containers(node: Node, path: JSONPath = []): { node: Node; path: JSONPa
 
 suite('keeping comments in messy texts', () => {
 
-	const TEXTS = 3000;
+	const TEXTS = rounds(3000);
 
 	function eachText(run: (random: Random, text: string, target: { node: Node; path: JSONPath }) => void): void {
 		for (let seed = 1; seed <= TEXTS; seed++) {

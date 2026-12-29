@@ -84,6 +84,7 @@ export function getLocation(text: string, position: number): Location {
 					throw earlyReturnException;
 				}
 				previousNode = undefined;
+				isAtPropertyKey = false;
 				segments.pop();
 			},
 			onArrayBegin: (offset: number) => {
@@ -141,13 +142,27 @@ export function getLocation(text: string, position: number): Location {
 		previousNode,
 		isAtPropertyKey,
 		matches: (pattern: Segment[]) => {
+			// 2026-10-10: Retry the suffix after ** with progressively longer matches.
 			let k = 0;
-			for (let i = 0; k < pattern.length && i < segments.length; i++) {
-				if (pattern[k] === segments[i] || pattern[k] === '*') {
+			let i = 0;
+			let wildcardIndex = -1;
+			let wildcardSegment = 0;
+			while (k < pattern.length && i < segments.length) {
+				if (pattern[k] === '**') {
+					wildcardIndex = k++;
+					wildcardSegment = i;
+				} else if (pattern[k] === segments[i] || pattern[k] === '*') {
 					k++;
-				} else if (pattern[k] !== '**') {
+					i++;
+				} else if (wildcardIndex !== -1) {
+					k = wildcardIndex + 1;
+					i = ++wildcardSegment;
+				} else {
 					return false;
 				}
+			}
+			while (pattern[k] === '**') {
+				k++;
 			}
 			return k === pattern.length;
 		}
@@ -328,15 +343,16 @@ export function findNodeAtLocation(root: Node | undefined, path: JSONPath): Node
 }
 
 /**
- * Gets the JSON path of the given JSON DOM node
+ * Gets the JSON path of the given JSON DOM node.
+ * A property node, its key node and its value node share the same path.
  */
 export function getNodePath(node: Node): JSONPath {
 	if (!node.parent || !node.parent.children) {
 		return [];
 	}
 	const path = getNodePath(node.parent);
-	if (node.parent.type === 'property') {
-		const key = node.parent.children[0].value;
+	if (node.type === 'property') {
+		const key = node.children![0].value;
 		path.push(key);
 	} else if (node.parent.type === 'array') {
 		const index = node.parent.children.indexOf(node);
@@ -424,23 +440,19 @@ export function visit(text: string, visitor: JSONVisitor, options: ParseOptions 
 		return visitFunction ? (arg: T) => suppressedCallbacks === 0 && visitFunction(arg, _scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter(), () => _jsonPath.slice()) : () => true;
 	}
 	function toBeginVisit(visitFunction?: (offset: number, length: number, startLine: number, startCharacter: number, pathSupplier: () => JSONPath) => boolean | void): () => void {
-		return visitFunction ?
-			() => {
-				if (suppressedCallbacks > 0) { suppressedCallbacks++; }
-				else {
-					let cbReturn = visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter(), () => _jsonPath.slice());
-					if (cbReturn === false) { suppressedCallbacks = 1; }
-				}
+		return () => {
+			if (suppressedCallbacks > 0) { suppressedCallbacks++; }
+			else if (visitFunction) {
+				let cbReturn = visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter(), () => _jsonPath.slice());
+				if (cbReturn === false) { suppressedCallbacks = 1; }
 			}
-			: () => true;
+		};
 	}
 	function toEndVisit(visitFunction?: (offset: number, length: number, startLine: number, startCharacter: number) => void): () => void {
-		return visitFunction ?
-			() => {
-				if (suppressedCallbacks > 0) { suppressedCallbacks--; }
-				if (suppressedCallbacks === 0) { visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter()); }
-			}
-			: () => true;
+		return () => {
+			if (suppressedCallbacks > 0) { suppressedCallbacks--; }
+			if (suppressedCallbacks === 0 && visitFunction) { visitFunction(_scanner.getTokenOffset(), _scanner.getTokenLength(), _scanner.getTokenStartLine(), _scanner.getTokenStartCharacter()); }
+		};
 	}
 
 	const onObjectBegin = toBeginVisit(visitor.onObjectBegin),

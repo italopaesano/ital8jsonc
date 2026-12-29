@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    /* Visit https://example.com/options to read more about this file */
+
+    /* Projects */
+    // "incremental": true,                              /* Save build information. */
+    // "composite": true,                                /* Enable constraints. */
+
+    /* Language and Environment */
+    "target": "es2020",                                  /* Set the language version. */
+    // "lib": [],                                        /* Specify a set of libraries. */
+
+    /* Modules */
+    "module": "commonjs",                                /* Specify what module code is generated. */
+    "paths": {                                           /* Map imports to other places. */
+      "~/*": ["./src/*"],
+      "@test/*": [
+        "./test/*", /* first */
+        "./mocks/*" /* then */
+      ]
+    },
+
+    /* Type Checking */
+    "strict": true,                                      /* Enable all strict options. */
+    "skipLibCheck": true                                 /* Skip type checking all .d.ts files. */
+  },
+  "include": ["src"],
+  "exclude": []
+}

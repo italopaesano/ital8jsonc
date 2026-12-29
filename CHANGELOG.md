@@ -8,6 +8,7 @@
 - new option `ParseOptions.allowUnquotedKeys`: accepts `{ port: 8080 }`. Off by default.
 - `modify` keeps the comments of properties and array elements when it adds or removes one, and no longer gives a broken
   text when it removes the only property, or one that is followed by the bracket on the same line.
+- `modify`, when it cannot add something, calls it by its name: it said "index" for a property, and "property" for an index.
 - `format` no longer breaks a comment on several lines when the range starts inside it.
 - fixes from pull requests that are waiting in `jsonc-parser`, with thanks to their authors:
   - 133 (RKS), 147 (Pharex38) and 166 (Ath404): comments and commas around a removed or added property;
@@ -15,6 +16,13 @@
   - 145 (Alexander G Ammann): with a key written twice, `modify` changes the one that `parse` reads;
   - 148 (Pharex38): `stripComments` with a replacement character keeps the offsets;
   - 153 (Federico Brancasi): removing something inside an object that does not exist changes nothing, and does not throw.
+  - 142 (fhgffy): `Location.matches` understands `**`;
+  - 149 (nyvexis1): `getNodePath` of a property includes its key. Removing that path removed the whole object;
+  - 150 (pasmud): a comment that is never closed is not longer than the text;
+  - 155 (Pradeep Ramola): the scanner gives the right line and character after `setPosition`;
+  - 157 (Pradeep Ramola) and 169 (QMSFengShao): `format` with `keepLines` neither doubles nor loses the first blank lines;
+  - 159 (Pradeep Ramola): in `visit`, skipping an object or array no longer hides what comes after it;
+  - 167 (Jaideep Pyne): `isAtPropertyKey` is false after an object is closed.
 - the package works with both `require` and `import`.
 - requires Node.js 22 or later.
 

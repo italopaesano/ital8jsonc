@@ -7,6 +7,7 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import { getNodeValue, JsoncSyntaxError, parse, ParseError, ParseOptions, parseStrict, parseTree, printParseErrorCode } from '../main.js';
+import { Random, rounds } from './random.js';
 
 /** What parseStrict throws for a broken text. Fails, showing the value, when it returns one. */
 function errorOf(text: string, options?: ParseOptions): JsoncSyntaxError {
@@ -101,15 +102,9 @@ suite('parseStrict', () => {
 
 suite('parseStrict and JSON.parse', () => {
 
-	// A generator that gives the same texts at every run.
-	let seed = 1;
-	function random(n: number): number {
-		seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-		return (seed >>> 8) % n;
-	}
-	function pick<T>(items: T[]): T {
-		return items[random(items.length)];
-	}
+	const source = new Random(1);
+	const random = (n: number) => source.below(n);
+	const pick = <T>(items: T[]) => source.pick(items);
 	function space(): string {
 		return pick(['', '', ' ', '\n', '\r\n', '\t']);
 	}
@@ -142,7 +137,7 @@ suite('parseStrict and JSON.parse', () => {
 	test('accept and refuse the same JSON, and read the same values', () => {
 		const json: ParseOptions = { disallowComments: true, allowTrailingComma: false, allowUnquotedKeys: false };
 		let accepted = 0;
-		const count = 20000;
+		const count = rounds(20000);
 		for (let i = 0; i < count; i++) {
 			const text = broken(value(0));
 			const expected = outcome(JSON.parse, text);

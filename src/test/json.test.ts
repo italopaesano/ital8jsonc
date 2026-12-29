@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import {
 	SyntaxKind, createScanner, parse, getLocation, Node, ParseError, parseTree, ParseErrorCode,
-	ParseOptions, Segment, findNodeAtLocation, getNodeValue, getNodePath, ScanError, visit, JSONVisitor, JSONPath, stripComments
+	ParseOptions, Segment, findNodeAtLocation, findNodeAtOffset, printParseErrorCode, getNodeValue, getNodePath, ScanError, visit, JSONVisitor, JSONPath, stripComments
 } from '../main.js';
 
 function assertKinds(text: string, ...kinds: SyntaxKind[]): void {
@@ -133,6 +133,61 @@ function assertMatchesLocation(input: string, matchingSegments: Segment[], expec
 }
 
 suite('JSON', () => {
+	for (const eol of ['\n', '\r\n', '\r']) {
+		for (const ignoreTrivia of [false, true]) {
+			test(`scanner positions after forward seek (${JSON.stringify(eol)}, ignoreTrivia=${ignoreTrivia})`, () => {
+				const text = ['{', '  "key": true', '}', ''].join(eol);
+				const scanner = createScanner(text, ignoreTrivia);
+				scanner.setPosition(text.indexOf('"key"'));
+				assert.strictEqual(scanner.scan(), SyntaxKind.StringLiteral);
+				assert.strictEqual(scanner.getTokenValue(), 'key');
+				assert.strictEqual(scanner.getTokenStartLine(), 1);
+				assert.strictEqual(scanner.getTokenStartCharacter(), 2);
+				assert.strictEqual(scanner.scan(), SyntaxKind.ColonToken);
+				assert.strictEqual(scanner.getTokenStartLine(), 1);
+				assert.strictEqual(scanner.getTokenStartCharacter(), 7);
+			});
+			test(`scanner positions after rewind (${JSON.stringify(eol)}, ignoreTrivia=${ignoreTrivia})`, () => {
+				const text = ['{', '  "key": true', '}', ''].join(eol);
+				const scanner = createScanner(text, ignoreTrivia);
+				while (scanner.scan() !== SyntaxKind.EOF) { /* scan to the end */ }
+				scanner.setPosition(text.indexOf('true'));
+				assert.strictEqual(scanner.scan(), SyntaxKind.TrueKeyword);
+				assert.strictEqual(scanner.getTokenStartLine(), 1);
+				assert.strictEqual(scanner.getTokenStartCharacter(), 9);
+				scanner.setPosition(0);
+				assert.strictEqual(scanner.scan(), SyntaxKind.OpenBraceToken);
+				assert.strictEqual(scanner.getTokenStartLine(), 0);
+				assert.strictEqual(scanner.getTokenStartCharacter(), 0);
+				scanner.setPosition(text.length);
+				assert.strictEqual(scanner.scan(), SyntaxKind.EOF);
+				assert.strictEqual(scanner.getTokenStartLine(), 3);
+				assert.strictEqual(scanner.getTokenStartCharacter(), 0);
+			});
+		}
+	}
+	for (const ignoreTrivia of [false, true]) {
+		test(`scanner seek into CRLF (ignoreTrivia=${ignoreTrivia})`, () => {
+			const scanner = createScanner('[\r\n  1\r\n]', ignoreTrivia);
+			scanner.setPosition(2);
+			if (!ignoreTrivia) {
+				assert.strictEqual(scanner.scan(), SyntaxKind.LineBreakTrivia);
+				assert.strictEqual(scanner.getTokenStartLine(), 0);
+				assert.strictEqual(scanner.getTokenStartCharacter(), 2);
+				assert.strictEqual(scanner.scan(), SyntaxKind.Trivia);
+			}
+			assert.strictEqual(scanner.scan(), SyntaxKind.NumericLiteral);
+			assert.strictEqual(scanner.getTokenStartLine(), 1);
+			assert.strictEqual(scanner.getTokenStartCharacter(), 2);
+		});
+		test(`scanner seek on a single line (ignoreTrivia=${ignoreTrivia})`, () => {
+			const scanner = createScanner('[true, false]', ignoreTrivia);
+			scanner.setPosition(7);
+			assert.strictEqual(scanner.scan(), SyntaxKind.FalseKeyword);
+			assert.strictEqual(scanner.getTokenStartLine(), 0);
+			assert.strictEqual(scanner.getTokenStartCharacter(), 7);
+		});
+	}
 	test('tokens', () => {
 		assertKinds('{', SyntaxKind.OpenBraceToken);
 		assertKinds('}', SyntaxKind.CloseBraceToken);
@@ -174,6 +229,69 @@ suite('JSON', () => {
 
 		// broken comment
 		assertKinds('/ ttt', SyntaxKind.Unknown, SyntaxKind.Trivia, SyntaxKind.Unknown);
+	});
+
+	for (const [comment, endLine, endCharacter] of [
+		['/*', 0, 2],
+		['/**', 0, 3],
+		['/*\n', 1, 0],
+		['/*\r', 1, 0],
+		['/*\r\n', 1, 0],
+		['/*\n\n', 2, 0],
+		['/*\r\n\r', 2, 0],
+		['/*\ntext', 1, 4]
+	] as const) {
+		test(`unterminated block comment EOF ${JSON.stringify(comment)}`, () => {
+			const scanner = createScanner(comment);
+			assert.strictEqual(scanner.scan(), SyntaxKind.BlockCommentTrivia);
+			assert.strictEqual(scanner.getTokenError(), ScanError.UnexpectedEndOfComment);
+			assert.strictEqual(scanner.getTokenOffset(), 0);
+			assert.strictEqual(scanner.getTokenLength(), comment.length);
+			assert.strictEqual(scanner.getPosition(), comment.length);
+			assert.strictEqual(scanner.getTokenStartLine(), 0);
+			assert.strictEqual(scanner.getTokenStartCharacter(), 0);
+			for (let i = 0; i < 2; i++) {
+				assert.strictEqual(scanner.scan(), SyntaxKind.EOF);
+				assert.strictEqual(scanner.getTokenError(), ScanError.None);
+				assert.strictEqual(scanner.getTokenOffset(), comment.length);
+				assert.strictEqual(scanner.getTokenLength(), 0);
+				assert.strictEqual(scanner.getPosition(), comment.length);
+				assert.strictEqual(scanner.getTokenStartLine(), endLine);
+				assert.strictEqual(scanner.getTokenStartCharacter(), endCharacter);
+			}
+		});
+	}
+
+	for (const eol of ['\n', '\r', '\r\n']) {
+		test(`unterminated block comment diagnostic ${JSON.stringify(eol)}`, () => {
+			const text = `[/*${eol}`;
+			const errors: VisitorError[] = [];
+			visit(text, {
+				onError: (error, offset, length, startLine, startCharacter) => {
+					errors.push({ error, offset, length, startLine, startCharacter });
+				}
+			});
+			assert.deepStrictEqual(errors, [
+				{ error: ParseErrorCode.UnexpectedEndOfComment, offset: 1, length: text.length - 1, startLine: 0, startCharacter: 1 },
+				{ error: ParseErrorCode.CloseBracketExpected, offset: text.length, length: 0, startLine: 1, startCharacter: 0 }
+			]);
+		});
+	}
+
+	test('closed block comment preserves following token positions', () => {
+		for (const comment of ['/**/', '/***/', '/*\n*/', '/*\r*/', '/*\r\n*/', '/*\n\n*/']) {
+			const scanner = createScanner(comment + 'true');
+			assert.strictEqual(scanner.scan(), SyntaxKind.BlockCommentTrivia);
+			assert.strictEqual(scanner.getTokenError(), ScanError.None);
+			assert.strictEqual(scanner.getTokenLength(), comment.length);
+			assert.strictEqual(scanner.scan(), SyntaxKind.TrueKeyword);
+			assert.strictEqual(scanner.getTokenError(), ScanError.None);
+			assert.strictEqual(scanner.getTokenOffset(), comment.length);
+			assert.strictEqual(scanner.getTokenLength(), 4);
+			assert.strictEqual(scanner.getTokenStartLine(), comment.split(/\r\n|\r|\n/).length - 1);
+			const lastLineBreak = Math.max(comment.lastIndexOf('\n'), comment.lastIndexOf('\r'));
+			assert.strictEqual(scanner.getTokenStartCharacter(), comment.length - lastLineBreak - 1);
+		}
 	});
 
 	test('strings', () => {
@@ -389,6 +507,22 @@ suite('JSON', () => {
 		assertLocation('[["foo", null,, ],|', [1], void 0, false);
 	});
 
+	test('location: after closing an empty object', () => {
+		assertLocation('{|}', [''], void 0, true);
+		assertLocation('{}|', [], void 0, false);
+	});
+
+	test('location: array values after an empty object', () => {
+		assertLocation('[{}|, 1]', [0], void 0, false);
+		assertLocation('[{},| 1]', [1], void 0, false);
+		assertLocation('[{}, |1]', [1], 'number', false);
+	});
+
+	test('location: parent key after an empty object', () => {
+		assertLocation('{ "first": {}|, "second": 1 }', ['first'], void 0, false);
+		assertLocation('{ "first": {},| "second": 1 }', [''], void 0, true);
+	});
+
 	test('tree: literals', () => {
 		assertTree('true', { type: 'boolean', offset: 0, length: 4, value: true });
 		assertTree('false', { type: 'boolean', offset: 0, length: 5, value: false });
@@ -473,6 +607,42 @@ suite('JSON', () => {
 			{ error: ParseErrorCode.ValueExpected, offset: 26, length: 1, startLine: 0, startCharacter: 26 }
 		]);
 	});
+
+	for (const skippedType of ['object', 'array']) {
+		for (let callbacks = 0; callbacks < 8; callbacks++) {
+			const otherBegin = !!(callbacks & 1), objectEnd = !!(callbacks & 2), arrayEnd = !!(callbacks & 4);
+			test(`visit: skip ${skippedType} (otherBegin=${otherBegin}, objectEnd=${objectEnd}, arrayEnd=${arrayEnd})`, () => {
+				const hidden = '{"hidden":[/* hidden */1,{"inside":[2]}],"stillHidden":4}';
+				const text = `[${skippedType === 'object' ? hidden : `[${hidden},4]`},/* visible */3,{"visible":5}]`;
+				const values: { value: unknown; path: JSONPath }[] = [];
+				const properties: string[] = [], comments: string[] = [], separators: string[] = [];
+				const objectEnds: number[] = [], arrayEnds: number[] = [];
+				const visitor: JSONVisitor = {
+					onLiteralValue: (value, _offset, _length, _line, _character, path) => values.push({ value, path: path() }),
+					onObjectProperty: name => properties.push(name),
+					onComment: (offset, length) => comments.push(text.substring(offset, offset + length)),
+					onSeparator: separator => separators.push(separator),
+				};
+				if (skippedType === 'object') {
+					visitor.onObjectBegin = offset => offset === 1 ? false : undefined;
+					if (otherBegin) { visitor.onArrayBegin = () => {}; }
+				} else {
+					visitor.onArrayBegin = offset => offset === 1 ? false : undefined;
+					if (otherBegin) { visitor.onObjectBegin = () => {}; }
+				}
+				if (objectEnd) { visitor.onObjectEnd = offset => objectEnds.push(offset); }
+				if (arrayEnd) { visitor.onArrayEnd = offset => arrayEnds.push(offset); }
+				visit(text, visitor);
+				assert.deepStrictEqual(values, [{ value: 3, path: [1] }, { value: 5, path: [2, 'visible'] }]);
+				assert.deepStrictEqual(properties, ['visible']);
+				assert.deepStrictEqual(comments, ['/* visible */']);
+				assert.deepStrictEqual(separators, [',', ',', ':']);
+				const skippedEnd = text.indexOf(',/* visible */') - 1;
+				assert.deepStrictEqual(objectEnds, objectEnd ? (skippedType === 'object' ? [skippedEnd, text.length - 2] : [text.length - 2]) : []);
+				assert.deepStrictEqual(arrayEnds, arrayEnd ? (skippedType === 'array' ? [skippedEnd, text.length - 1] : [text.length - 1]) : []);
+			});
+		}
+	}
 
 	test('visit: object', () => {
 		assertVisit('{ }', [
@@ -743,6 +913,31 @@ suite('JSON', () => {
 		assertNodeAtLocation(root, ['outer', 'key'], 5);
 	});
 
+	test('tree: property node paths', () => {
+		const root = parseTree('{ "outer": [{ "name": 1, "": { "nested": true } }] }')!;
+		const paths: JSONPath[] = [['outer'], ['outer', 0, 'name'], ['outer', 0, ''], ['outer', 0, '', 'nested']];
+		assert.deepStrictEqual(getNodePath(root), []);
+		for (const path of paths) {
+			const value = findNodeAtLocation(root, path)!;
+			const property = value.parent!;
+			assert.strictEqual(property.type, 'property');
+			assert.deepStrictEqual(getNodePath(property), path);
+			assert.deepStrictEqual(getNodePath(property.children![0]), path);
+			assert.deepStrictEqual(getNodePath(value), path);
+		}
+	});
+
+	test('tree: incomplete property node paths', () => {
+		for (const content of ['{ "outer": { "missing": } }', '{ "outer": { "missing"']) {
+			const root = parseTree(content)!;
+			const property = findNodeAtLocation(root, ['outer'])!.children![0];
+			assert.strictEqual(property.type, 'property');
+			assert.strictEqual(property.children!.length, 1);
+			assert.deepStrictEqual(getNodePath(property), ['outer', 'missing']);
+			assert.deepStrictEqual(getNodePath(property.children![0]), ['outer', 'missing']);
+		}
+	});
+
 	test('location: matches', () => {
 		assertMatchesLocation('{ "dependencies": { | } }', ['dependencies']);
 		assertMatchesLocation('{ "dependencies": { "fo| } }', ['dependencies']);
@@ -752,5 +947,83 @@ suite('JSON', () => {
 		assertMatchesLocation('{ "dependencies": { "fo": | } }', ['dependencies', '*']);
 	});
 
+	// 2026-10-10: Recursive wildcards may consume zero segments at any path depth.
+	test('location: recursive wildcard matches no segments', () => {
+		assertMatchesLocation('|{}', ['**']);
+		assertMatchesLocation('{ "a": |1 }', ['a', '**']);
+		assertMatchesLocation('{ "a": |1 }', ['**', 'a']);
+		assertMatchesLocation('{ "a": |1 }', ['a', '**', 'b'], false);
+	});
 
+	// 2026-10-10: Property names and array indices both count as path segments.
+	test('location: recursive wildcard matches multiple segments', () => {
+		const input = '{ "a": { "b": [{ "c": |1 }] } }';
+		assertMatchesLocation(input, ['**', 'c']);
+		assertMatchesLocation(input, ['a', '**', 'c']);
+		assertMatchesLocation(input, ['a', '**', 0, '*']);
+		assertMatchesLocation(input, ['**', '**', 'c']);
+		assertMatchesLocation(input, ['a', '**', 'missing'], false);
+		assertMatchesLocation(input, ['**', 1, 'c'], false);
+	});
+
+	// 2026-10-10: Retry a later occurrence if a repeated property fails the suffix.
+	test('location: recursive wildcard backtracks', () => {
+		const input = '{ "a": { "b": { "a": { "c": |1 } } } }';
+		assertMatchesLocation(input, ['**', 'a', 'c']);
+		assertMatchesLocation(input, ['**', 'a', '**', 'c']);
+		assertMatchesLocation(input, ['**', 'a', 'missing'], false);
+	});
+
+
+
+
+	test('setPosition does not read the text, however long it is', () => {
+		const text = '1,\n'.repeat(300_000);
+		const started = Date.now();
+		for (let i = 0; i < 20_000; i++) {
+			const scanner = createScanner(text);
+			scanner.setPosition(i * 45);
+			scanner.scan();
+			assert.ok(Date.now() - started < 5000, `only ${i} of 20000 scanners in ${Date.now() - started} ms: each one is reading the whole text`);
+		}
+	});
+
+	test('findNodeAtOffset: inside, on the border and outside', () => {
+		const text = ' {"a": [1, 22], "b": null} ';
+		const root = parseTree(text)!;
+		const found = (offset: number, right = false) => {
+			const node = findNodeAtOffset(root, offset, right);
+			return node && text.substring(node.offset, node.offset + node.length);
+		};
+		assert.strictEqual(found(0), undefined);
+		assert.strictEqual(found(text.length - 1), undefined);
+		assert.strictEqual(found(text.length - 1, true), text.trim());
+		assert.strictEqual(found(text.indexOf('22')), '22');
+		assert.strictEqual(found(text.indexOf('22') + 2), '[1, 22]');
+		assert.strictEqual(found(text.indexOf('22') + 2, true), '22');
+		assert.strictEqual(found(text.indexOf('"a"') + 1), '"a"');
+		assert.strictEqual(found(text.indexOf(': [')), '"a": [1, 22]');
+		assert.strictEqual(found(text.indexOf(', "b"')), text.trim());
+	});
+
+	test('the names of the errors', () => {
+		const names = Array.from({ length: 16 }, (_, i) => printParseErrorCode(i + 1));
+		assert.strictEqual(new Set(names).size, 16);
+		assert.ok(names.every(name => /^[A-Z][A-Za-z]+$/.test(name)), names.join());
+		assert.strictEqual(printParseErrorCode(99 as any), '<unknown ParseErrorCode>');
+	});
+
+	test('an error thrown by a visitor is not hidden', () => {
+		assert.throws(() => visit('{"a": 1}', { onLiteralValue: () => { throw new Error('mine'); } }), /mine/);
+	});
+
+	test('findNodeAtLocation and getNodeValue: paths that lead nowhere', () => {
+		const root = parseTree('{"a": [1, {"b": 2}], "c": 3}')!;
+		for (const path of [['x'], ['a', 'b'], ['a', 5], ['a', -1], ['c', 'd'], ['c', 0], [0], ['a', 1, 'b', 'c']]) {
+			assert.strictEqual(findNodeAtLocation(root, path), undefined, JSON.stringify(path));
+		}
+		assert.strictEqual(findNodeAtLocation(root, []), root);
+		assert.strictEqual(getNodeValue(findNodeAtLocation(root, ['a', 1, 'b'])!), 2);
+		assert.strictEqual(getNodeValue(root.children![0]), undefined); // a property has no value of its own
+	});
 });

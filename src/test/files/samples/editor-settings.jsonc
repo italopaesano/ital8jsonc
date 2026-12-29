@@ -1,0 +1,31 @@
+// Place your settings in this file to overwrite the default settings
+{
+    // Editor
+    "editor.fontSize": 14, // was 13
+    "editor.rulers": [80, 120],
+    "editor.tokenColorCustomizations": {
+        "comments": "#6A9955",
+        /* "strings": "#CE9178", */
+        "[Default Dark+]": { "keywords": "#569CD6" }, // only for this theme
+    },
+
+    // Files
+    "files.exclude": {
+        "**/.git": true,
+        "**/node_modules": { "when": "$(basename).js" }, // see the documentation: https://example.com/a//b
+        "**/*.tmp": false,
+        // "**/dist": true,
+    },
+    "files.associations": {},
+
+    /*
+     * Languages
+     */
+
+    "[typescript]": {
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": ["source.fixAll", "source.organizeImports"],
+    },
+    "[markdown]": { "editor.wordWrap": "on" },
+    // "window.zoomLevel": 1,
+}

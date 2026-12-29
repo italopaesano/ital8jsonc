@@ -1,0 +1,163 @@
+// This file follows the JSON5 standard - comments and trailing commas are supported
+{
+  "schemaVersion": 4,  // Versione della STRUTTURA del file (incrementare quando cambiano le chiavi). Vedi docs/decisions/config-lifecycle.it.md
+  "active": 1,
+  "weight": 5,
+  "dependency": {},
+  "nodeModuleDependency": {},
+
+  // ── Segnaposti di percorso ──────────────────────────────────────────
+  // I pattern possono usare {{admin}}, {{pluginPages}}, … al posto del
+  // prefisso concreto: il CMS lo risolve al caricamento leggendo le zone.
+  // Un segnaposto sconosciuto è un ERRORE, mai un letterale.
+  // Elenco completo e regole → docs/decisions/path-zones.it.md
+  // ────────────────────────────────────────────────────────────────────
+
+  "custom": {
+
+    // Interruttore globale del plugin. Se false, il guard è inattivo:
+    // getSharedObject('rateLimiter') restituisce null e i consumer (es. adminUsers)
+    // saltano il controllo grazie al fallback `if (rl)`.
+    "enabled": true,
+
+    // ── Identificazione del client ──
+    // Accendilo SE E SOLO SE ital8cms è dietro un reverse proxy tuo (es. nginx) che
+    // scrive X-Forwarded-For, e non è raggiungibile in altro modo.
+    //   • proxy davanti e trustProxy spento: tutti i visitatori hanno l'indirizzo del
+    //     proxy, e chi sbaglia la password più volte ferma il login a tutti per
+    //     qualche minuto. Il CMS se ne accorge e lo scrive nel log e nel pannello;
+    //   • nessun proxy e trustProxy acceso: chiunque scrive l'header che vuole e
+    //     prova password senza limiti.
+    // Vedi docs/https.it.md → « Dopo aver messo il proxy ».
+    "trustProxy": false,
+
+    // Quanti proxy tuoi ci sono davanti. Ognuno AGGIUNGE in fondo a X-Forwarded-For
+    // l'indirizzo da cui ha ricevuto: il visitatore si conta da destra, perché ciò che
+    // sta più a sinistra può averlo scritto lui. Il numero dev'essere ESATTO: uno di
+    // troppo fa credere a un valore inventato. Stessa chiave di sentinel.
+    "trustedProxyCount": 1,
+
+    // ── Policy di default ──
+    // Applicata ad ogni regola elencata in protectedRoutes.json5.
+    // Ogni regola può sovrascrivere singoli campi (gli altri ereditano da qui).
+    "defaults": {
+      // Finestra (secondi) entro cui accumulare i fallimenti verso uno SHORT block.
+      // Fallimenti più vecchi di questa finestra fanno ripartire il conteggio.
+      "findWindowSeconds": 900,
+
+      // Numero di fallimenti nella finestra che fa scattare uno SHORT block.
+      "maxFailures": 5,
+
+      // Durata dello SHORT block in secondi (default: 5 minuti).
+      "shortBlockSeconds": 300,
+
+      // Quanti SHORT block accumulare prima di passare al LONG block (escalation).
+      "maxShortBlocks": 5,
+
+      // Durata del LONG block in secondi (default: 24 ore).
+      "longBlockSeconds": 86400,
+
+      // Inattività (secondi) dopo cui si azzera la memoria di escalation
+      // (il contatore degli short block). Default: 24 ore.
+      "escalationResetSeconds": 86400,
+    },
+
+    // ── Persistenza dello stato attivo ──
+    // Lo stato "caldo" (contatori e blocchi attivi) è tenuto in memoria e salvato
+    // periodicamente in state/activeBlocks.json5 così da sopravvivere ai riavvii.
+    "state": {
+      // Intervallo (secondi) tra i salvataggi su disco. 0 = scrittura immediata.
+      "flushIntervalSeconds": 30,
+    },
+
+    // ── Audit log (JSONL, append-friendly) ──
+    "log": {
+      // Abilita la scrittura dell'audit log dei tentativi e dei blocchi.
+      "enabled": true,
+
+      // Ruota il file di log quando supera questa dimensione in byte (default 1 MB).
+      "rotateWhenBytes": 1048576,
+
+      // Cancella gli archivi più vecchi di questo numero di giorni.
+      "retentionDays": 30,
+    },
+
+    // ── Risposta quando un client è bloccato (usata da guardCtx) ──
+    "response": {
+      // Status HTTP restituito (429 = Too Many Requests).
+      "status": 429,
+
+      // Se true, aggiunge l'header Retry-After con i secondi residui del blocco.
+      "retryAfterHeader": true,
+    },
+
+    // ── LIVELLO 2: enforcement via middleware sulle pagine fall-through ──
+    // I middleware dei plugin girano DOPO il router: questo enforcement si applica
+    // quindi alle richieste che "cadono attraverso" il router (pagine statiche/EJS),
+    // NON alle rotte API già matchate (quelle sono coperte dal guard del Livello 1).
+    "enforcement": {
+      // Abilita il middleware di enforcement.
+      "enabled": true,
+
+      // Se true, un IP con un LONG block attivo (su qualsiasi regola) viene negato
+      // su TUTTE le pagine fall-through: è il "ban" prolungato dell'IP.
+      // Non vale mai per un indirizzo locale o privato non spiegato da un proxy
+      // fidato: può essere quello di tutti, e si chiuderebbe il sito a chiunque.
+      "globalLongBlock": true,
+
+      // Status HTTP per il diniego (403 = Forbidden, 429 = Too Many Requests).
+      "status": 429,
+
+      // Pagina verso cui redirigere invece di restituire lo status.
+      // Stringa vuota = nessun redirect (usa lo status + Retry-After).
+      "redirectTo": "",
+
+      // Percorsi SEMPRE esenti dall'enforcement (pattern PatternMatcher: * e **).
+      // Includi l'area admin (per non auto-bloccarti) e le risorse dei temi
+      // (così un'eventuale pagina di blocco può caricare CSS/JS).
+      //
+      // I SEGNAPOSTI SEGUONO LA CONFIGURAZIONE, I LETTERALI NO. Fino alla v3.30.0
+      // qui c'erano "/admin/**" e i due prefissi dei temi scritti a mano: testo,
+      // mentre quei prefissi sono VARIABILI di ital8Config.json5. Chi cambiava
+      // `adminPrefix` perdeva l'esenzione senza un avviso, e la conseguenza non è
+      // « una regola che non protegge » ma « l'amministratore si fa limitare sul
+      // proprio pannello », cioè perde lo strumento con cui correggerebbe.
+      //
+      // Il globalPrefix NON si scrive qui, e non va più adeguato a mano: da
+      // v3.30.0 il middleware lo toglie dal path prima del confronto, come già
+      // facevano accessManager e sentinel. (Prima lo confrontava col path grezzo,
+      // quindi su un'istanza con globalPrefix valorizzato nessuna esenzione
+      // combaciava — ed è il motivo per cui qui c'era scritto di adeguarli.)
+      "exemptPaths": [
+        "{{admin}}/**",
+        "{{publicThemeResources}}/**",
+        "{{adminThemeResources}}/**",
+      ],
+    },
+
+    // Intervallo (secondi) dello sweep periodico che rimuove dalla memoria i blocchi
+    // scaduti e le voci ormai inattive (mantiene l'uso di RAM limitato).
+    "sweepIntervalSeconds": 60,
+
+    // Tetto alle voci tracciate in memoria (coppie IP+regola con almeno un
+    // fallimento). Senza un tetto la mappa cresce senza limite sotto un attacco
+    // distribuito, e con lei il file di stato — riscritto per intero a ogni
+    // flush (REVIEW.md → C2).
+    //
+    // Lo sfratto sacrifica PRIMA le voci senza blocco attivo, dalla meno
+    // recente; solo se tutte sono bloccate, quella il cui blocco scade prima.
+    // Sfrattare un blocco attivo rilascerebbe un attaccante.
+    //
+    // 10.000 voci sono generose per un CMS single-process e stanno in pochi MB.
+    // Alzarlo costa memoria e un po' di CPU per inserimento quando il tetto è
+    // raggiunto (lo sfratto scorre le voci una volta).
+    "maxTrackedEntries": 10000,
+
+    // Logga su console ogni evento (fallimento / short block / long block / success).
+    "enableLogging": true,
+
+    // Se true, errori di validazione al boot causano il crash del server.
+    // Se false (default), generano warning e il plugin prosegue con i default.
+    "strictValidation": false,
+  },
+}

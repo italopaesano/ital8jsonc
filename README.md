@@ -345,7 +345,8 @@ export function findNodeAtLocation(root: Node, path: JSONPath): Node | undefined
 export function findNodeAtOffset(root: Node, offset: number, includeRightBound?: boolean) : Node | undefined;
 
 /**
- * Gets the JSON path of the given JSON DOM node
+ * Gets the JSON path of the given JSON DOM node.
+ * A property node, its key node and its value node share the same path.
  */
 export function getNodePath(node: Node): JSONPath;
 
@@ -470,6 +471,18 @@ export interface ModificationOptions {
 }
 ```
 
+
+Tests
+-----
+
+`npm test` builds the package and runs every test in both module formats. Many of them do not have a list of cases, but a
+property that must hold for any text:
+
+ - the four functions are compared with a second, simpler implementation, that writes the whole document again;
+ - every key of some [real configuration files](./src/test/files) is changed, renamed, removed and put back;
+ - what is read is compared with `JSON.parse` and with another reader, on good texts and on broken ones.
+
+The random cases are the same at every run. To try many more of them: `TEST_ROUNDS=20 npm test`.
 
 License
 -------

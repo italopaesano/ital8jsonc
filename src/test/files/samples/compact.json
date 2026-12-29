@@ -1,0 +1,1 @@
+{"name":"x","version":"1.0.0","private":true,"empty":{},"none":[],"nested":{"a":[1,2,{"b":null}],"c":{"d":{"e":"f"}}},"text":"// not a comment, /* nor this */","escapes":"\"\\\/\b\f\n\r\tè😀","last":-1.5E+10}

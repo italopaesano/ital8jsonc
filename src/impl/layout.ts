@@ -5,6 +5,7 @@
 'use strict';
 
 import { Node, SyntaxKind } from '../main.js';
+import { isIdentifier } from './parser.js';
 import { createScanner } from './scanner.js';
 
 // Who owns which comment, and how the text around is written. Everything here only reads.
@@ -172,7 +173,10 @@ export function indentAt(text: string, offset: number): string {
 
 /** Whether there are only blanks before the offset, on its line. */
 export function startsLine(text: string, offset: number): boolean {
-	return lineStart(text, offset) + indentAt(text, offset).length === offset;
+	while (offset > 0 && (text[offset - 1] === ' ' || text[offset - 1] === '\t')) {
+		offset--;
+	}
+	return offset === 0 || text[offset - 1] === '\n' || text[offset - 1] === '\r';
 }
 
 /** How a text is written, to write new things in the same way. */
@@ -210,7 +214,9 @@ export function readStyle(text: string, root: Node): Style {
 			if (colon === undefined && /^[ \t]*:[ \t]*$/.test(between)) {
 				colon = (between.startsWith(':') ? '' : ' ') + ':' + (between.endsWith(':') ? '' : ' ');
 			}
-			bareKeys = bareKeys ?? text[key.offset] !== '"';
+			if (isIdentifier(key.value)) {
+				bareKeys = bareKeys ?? text[key.offset] !== '"'; // the others need the quotes: they say nothing
+			}
 			queue.push(value);
 		} else if (node.children && node.children.length > 0) {
 			const first = node.children[0];

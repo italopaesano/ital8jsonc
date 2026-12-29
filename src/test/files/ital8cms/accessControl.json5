@@ -1,0 +1,214 @@
+// This file follows the JSON5 standard - comments and trailing commas are supported
+{
+  "schemaVersion": 4,  // Versione della STRUTTURA del file (incrementare quando cambiano le chiavi). Vedi docs/decisions/config-lifecycle.it.md
+  "version": "1.0.0",
+  "lastModified": "2026-01-28T10:00:00Z",
+
+  // ── Segnaposti di percorso ──────────────────────────────────────────
+  // I pattern possono usare {{admin}}, {{pluginPages}}, … al posto del
+  // prefisso concreto: il CMS lo risolve al caricamento leggendo le zone.
+  // Un segnaposto sconosciuto è un ERRORE, mai un letterale.
+  // Elenco completo e regole → docs/decisions/path-zones.it.md
+  // ────────────────────────────────────────────────────────────────────
+
+  // ==========================================================================
+  // REGOLE HARDCODED — DOCUMENTAZIONE, NON PIU' LA FONTE DI VERITA'
+  // ==========================================================================
+  // Queste regole restano qui perche' sono LEGGIBILI: dicono a chi apre il file
+  // qual e' il minimo d'accesso del pannello. Ma la protezione del pannello NON
+  // dipende piu' da loro.
+  //
+  // PERCHE' E' CAMBIATO. Fin qui la protezione era scritta come TESTO (`/admin`),
+  // mentre la posizione reale del pannello e' una VARIABILE
+  // (`ital8Config.json5 -> adminPrefix`). Nessun codice sincronizzava le due cose:
+  // bastava cambiare `adminPrefix` in `backoffice` perche' nessuna regola matchasse
+  // piu', e allora si applicava la `defaultPolicy` — che di serie e' `allow`. Le
+  // pagine admin finivano servite a un anonimo, e chi aveva cambiato il prefisso lo
+  // aveva fatto CREDENDO di aumentare la sicurezza. (REVIEW.md -> A1)
+  //
+  // COSA PROTEGGE IL PANNELLO ADESSO. Ogni zona dello spazio URL porta il proprio
+  // minimo d'accesso — il suo `baseline` — scritto IN CODICE, in
+  // `core/pathZoneResolver.js`. La zona `admin` ha `baseline` chiuso ai ruoli
+  // [0, 1] qualunque sia il prefisso configurato. Conseguenza da conoscere: se
+  // questo file viene svuotato, corrotto o cancellato, il pannello resta
+  // PROTETTO (prima, in tutti e tre i casi, si apriva a chiunque).
+  //
+  // COSA PUO' FARE UNA REGOLA. Solo STRINGERE il `baseline` della sua zona, mai
+  // allentarlo. Una regola che negasse l'autenticazione in zona `admin`, o che
+  // concedesse un ruolo che il `baseline` non ammette, viene segnalata al
+  // caricamento e il `baseline` vince comunque.
+  //
+  // Il campo "editable: false" continua a impedire la modifica via interfaccia
+  // admin, e la validazione continua a rifiutare qualsiasi modifica di questa
+  // sezione dalla UI.
+  //
+  // -> docs/decisions/path-zones.it.md
+  // ==========================================================================
+  "hardcodedRules": {
+    "{{admin}}": {
+      "requiresAuth": true,
+      "allowedRoles": [0, 1], // root (0), admin (1)
+      "priority": 1000, // Higher priority than {{admin}}/** (exact match wins)
+      "editable": false
+    },
+    "{{admin}}/**": {
+      "requiresAuth": true,
+      "allowedRoles": [0, 1], // root (0), admin (1)
+      "priority": 100,
+      "editable": false
+    },
+
+    // Sezioni riservate a root (0): scrivono codice che il server esegue (pagine
+    // .ejs, plugin, temi) o la configurazione del server. Chi le proteggono
+    // davvero sono le rotte API in plugins/admin/: queste regole chiudono le
+    // pagine e tolgono le voci dal menu di chi non le può usare.
+    "{{admin}}/pagesManagment/**": {
+      "requiresAuth": true,
+      "allowedRoles": [0], // root (0)
+      "priority": 200, // Più alta di {{admin}}/**: stesso tipo di pattern, decide la priorità
+      "editable": false
+    },
+    "{{admin}}/pluginsManagment/**": {
+      "requiresAuth": true,
+      "allowedRoles": [0], // root (0)
+      "priority": 200,
+      "editable": false
+    },
+    "{{admin}}/systemSettings/**": {
+      "requiresAuth": true,
+      "allowedRoles": [0], // root (0)
+      "priority": 200,
+      "editable": false
+    },
+    "{{admin}}/themesManagment/install.ejs": {
+      "requiresAuth": true,
+      "allowedRoles": [0], // root (0)
+      "priority": 200,
+      "editable": false
+    }
+  },
+
+  // ==========================================================================
+  // REGOLE CUSTOM (modificabili via UI admin)
+  // ==========================================================================
+  // Queste regole possono essere aggiunte, modificate ed eliminate tramite
+  // l'interfaccia admin in /admin/adminAccessControl/
+  //
+  // Pattern supportati:
+  //   - Match esatto: "/dashboard.ejs"
+  //   - Wildcard singolo: "/content/*.ejs" (non ricorsivo)
+  //   - Wildcard ricorsivo: "/content/**" (tutti i livelli)
+  //   - Regex: "regex:^/archivio/\\d{4}/.*$" (prefisso "regex:" obbligatorio)
+  //
+  // Le regole valgono per le PAGINE. Chi può chiamare una rotta {{api}}/… lo decide il
+  // plugin a cui appartiene (campo `access` nel suo codice): una regola scritta lì non
+  // proteggerebbe nulla, e il pannello la rifiuta.
+  //
+  // Una pagina si protegge con uno qualsiasi dei suoi nomi: "/area/" e "/area/index.ejs"
+  // sono la stessa, e una lettera scritta %61 non cambia niente.
+  //
+  // ⚠ LE REGEX SONO ANCORATE: il corpo è compilato come `^(?:corpo)$`, quindi
+  // descrive il path INTERO e non una sua sottostringa. "regex:/admin/users"
+  // vale SOLO per /admin/users — non per /public/admin/users. Per cercare
+  // « dovunque » servono i `.*` espliciti. Fino alla v3.42.0 non era così, e una
+  // regola di protezione copriva in silenzio un insieme di URL più ampio di
+  // quello scritto (REVIEW.md → A4).
+  //
+  // I segnaposti valgono anche DENTRO un "regex:": vengono risolti sul corpo
+  // prima che diventi una RegExp, quindi le graffe singole della regex
+  // (`\\d{1,3}`) restano sintassi e non vengono confuse con un segnaposto.
+  //
+  // Priorità automatica (da alta a bassa):
+  //   1. Match esatto (es: /dashboard.ejs)
+  //   2. Regex (es: regex:^/archivio/\\d{4}/.*$)
+  //   3. Wildcard singolo (es: /content/*.ejs)
+  //   4. Wildcard ricorsivo (es: {{admin}}/**)
+  //
+  // In caso di conflitto vince la priorità più alta, e la priorità dipende dal
+  // TIPO di pattern (esatto > regex > wildcard singolo > wildcard ricorsivo),
+  // NON dalla specificità. Fra due pattern dello stesso tipo — due `**`, per
+  // dire — vince il primo incontrato, che è l'ordine di inserimento nel file.
+  // La frase « vince la regola più specifica », che stava qui, non è vera:
+  // `/x/**` batte `/x/y/**` su `/x/y/z`. È il residuo dichiarato di
+  // REVIEW.md → A3, aperto; il rimedio (fascia di priorità per le hardcoded,
+  // tie-break sulla lunghezza) è registrato in TODO.md.
+  //
+  // Nota: la protezione del pannello admin NON dipende da questo file — il
+  // minimo d'accesso di ogni zona vive in codice (core/pathZoneResolver.js) e
+  // le sonde di core/accessInvariantCheck.js lo verificano a ogni caricamento
+  // del ruleset.
+  // ==========================================================================
+  "customRules": {
+    // Pagina profilo utente: accessibile solo a utenti autenticati (qualsiasi ruolo)
+    "{{pluginPages}}/adminUsers/userProfile.ejs": {
+      "requiresAuth": true,
+      "allowedRoles": [] // Tutti gli utenti autenticati
+    },
+
+    // ── Varchi di autenticazione: pagine PUBBLICHE che appartengono comunque
+    //    alla superficie riservata ──────────────────────────────────────────
+    //
+    // isAuthEntryPoint non incide sul controllo accessi ordinario: serve solo al
+    // comando `npm run cli -- reserved stop`, che chiude tutto cio che sta dietro
+    // l'autenticazione. Senza il marcatore queste pagine resterebbero servite
+    // anche a superficie chiusa, annunciando l'esistenza dell'area riservata —
+    // esattamente cio che l'assetto vetrina vuole evitare.
+    //
+    // UNA SOLA FORMA PER PAGINA, ED E' UN CAMBIAMENTO. Fino alla v3.29.0 ogni
+    // pagina qui dentro aveva DUE regole — `login.ejs` e `login` — perche con
+    // `hideExtension.pluginPagesPrefix` attivo l'URL servito e senza estensione, e
+    // una regola su `login.ejs` non lo intercetterebbe. Era il sintomo curato a
+    // mano, non la causa: adesso la forma pulita viene DERIVATA al caricamento
+    // quando `hideExtension` e attivo per quella zona, e scritta a mano sarebbe
+    // solo un duplicato da tenere allineato. Vedi path-zones.it.md, D5.
+    //
+    // I pattern sono match ESATTI, non wildcard `login*`: il wildcard singolo di
+    // patternMatcher traduce `*` in `[^/]+` — UNO O PIU' caratteri — quindi
+    // `login*` coprirebbe `login.ejs` ma NON `login` (verificato), e in piu'
+    // catturerebbe per sbaglio pagine vicine come `loginHelper.ejs`. Il match
+    // esatto e anche quello a priorita' massima.
+    // Vedi docs/cli-control-plane.it.md → "Superficie riservata".
+
+    // Pagina di login (deve essere pubblica, o nessuno potrebbe autenticarsi)
+    "{{pluginPages}}/adminUsers/login.ejs": {
+      "requiresAuth": false,
+      "allowedRoles": [],
+      "isAuthEntryPoint": true
+    },
+
+    // Pagina di logout: varco in uscita, stessa logica
+    "{{pluginPages}}/adminUsers/logout.ejs": {
+      "requiresAuth": false,
+      "allowedRoles": [],
+      "isAuthEntryPoint": true
+    },
+
+    // Pagina "accesso negato": non richiede autenticazione, ma la sua sola
+    // esistenza annuncia che esiste un sistema di controllo accessi
+    "{{pluginPages}}/adminAccessControl/access-denied.ejs": {
+      "requiresAuth": false,
+      "allowedRoles": [],
+      "isAuthEntryPoint": true
+    }
+  },
+
+  // ==========================================================================
+  // DEFAULT POLICY
+  // ==========================================================================
+  // Comportamento quando nessuna regola matcha l'URL richiesto.
+  //
+  // action:
+  //   - "allow": Accesso pubblico (default)
+  //   - "deny": Accesso negato (403 Forbidden)
+  //   - "requireAuth": Solo utenti autenticati
+  //
+  // redirectOnDenied: URL di redirect quando l'accesso è negato.
+  //   ⚠ NON accetta segnaposti, ed è voluto: non è un pattern da confrontare ma
+  //   una URL che finisce in `ctx.redirect()`, cioè nella barra del browser.
+  //   I segnaposti si risolvono sui PATTERN, al caricamento del ruleset.
+  // ==========================================================================
+  "defaultPolicy": {
+    "action": "allow", // "allow" | "deny" | "requireAuth"
+    "redirectOnDenied": "/pluginPages/adminUsers/login.ejs"
+  }
+}

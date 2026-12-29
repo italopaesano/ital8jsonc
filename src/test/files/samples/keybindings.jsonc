@@ -1,0 +1,15 @@
+// The root of this one is an array
+[
+    { "key": "ctrl+shift+t", "command": "reopen" },
+    // Two for the same command:
+    { "key": "ctrl+k ctrl+c", "command": "comment", "when": "textFocus && !readonly" }, // chord
+    { "key": "ctrl+/", "command": "comment" },
+
+    // Removed by the user
+    {
+        "key": "ctrl+d",
+        "command": "-delete", // a minus removes it
+        "args": { "lines": 1, "deep": [[], [1, [2]], {}] }
+    },
+    null, "alt+f4", -0.5e-3
+]
