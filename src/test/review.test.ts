@@ -5,6 +5,7 @@
 'use strict';
 
 import * as assert from 'node:assert';
+import * as process from 'node:process';
 import { suite, test } from 'node:test';
 import {
 	applyEdits, format, getLocation, insertValue, JsoncEditError, JSONPath, modify, parse, ParseOptions, parseStrict, parseTree, removeValue, renameKey, setValue, stripComments
@@ -18,11 +19,15 @@ import { Random, rounds } from './random.js';
 const FORMATTING = { formattingOptions: { tabSize: 2, insertSpaces: true } };
 const many = (count: number, item: (i: number) => string, separator = ',') => Array.from({ length: count }, (_, i) => item(i)).join(separator);
 
-/** Runs something that used to take tens of seconds. The limit is far above what it takes now, for slow machines. */
+/**
+ * Runs something that used to take tens of seconds. The limit is far above what it takes now, for slow machines. It is the
+ * time of the processor, and not of the clock: the machine can have something else to do.
+ */
 function quickly(name: string, run: () => unknown, limit = 4000): void {
-	const started = Date.now();
+	const started = process.cpuUsage();
 	run();
-	const time = Date.now() - started;
+	const { user, system } = process.cpuUsage(started);
+	const time = Math.round((user + system) / 1000);
 	assert.ok(time < limit, `${name}: ${time} ms`);
 }
 
@@ -218,8 +223,33 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 		quickly('a range after comments that go on', () => format(comments, { offset: comments.length - 1, length: 1 }, FORMATTING.formattingOptions));
 		const errors = `[${'[tru],'.repeat(40_000)}1]`;
 		quickly('a text with 40,000 errors', () => assert.ok(applyEdits(errors, modify(errors, [-1], 1, {})).endsWith('[tru],1,1]')));
+		const blocks = '/**/'.repeat(100_000) + '{"a":1}';
+		quickly('as many changes to the blanks as there are comments', () => modify(blocks, ['a'], 2, { formattingOptions: { ...FORMATTING.formattingOptions, eol: '\n' } }));
 		const words = `[${many(100_000, () => 'foo', ' ')}`;
 		quickly('words that are not keys', () => format(words, undefined, FORMATTING.formattingOptions));
+	});
+
+	test('a word, and then comments: the time does not double with each of them', () => {
+		// The formatter looks after each word for a colon, to know if it is a key. With 28 comments it took seconds, and with 40 hours.
+		for (const comment of ['/**/', '/* */ ', '//\n', '// // //\n', '/*/**/', '/\n', ' \n']) {
+			for (const word of ['foo', 'true', 'null']) {
+				for (const [start, end] of [['[', ']'], ['{', '}'], ['{', ': 1}'], ['{"a": ', '}'], ['', '']]) {
+					const text = start + word + comment.repeat(28) + '\n' + end;
+					quickly(JSON.stringify(text), () => {
+						const blanks = (some: string) => some.replace(/\s/g, '');
+						assert.strictEqual(blanks(applyEdits(text, format(text, undefined, FORMATTING.formattingOptions))), blanks(text));
+						try {
+							modify(text, [start.startsWith('{') ? 'z' : 0], 1, FORMATTING);
+						} catch (error) {
+							assert.match(String(error), /Can not add/); // there is a word, where the object should be
+						}
+						getLocation(text, text.length - 1);
+						stripComments(text);
+						parse(text, [], { allowUnquotedKeys: true });
+					}, 1000);
+				}
+			}
+		}
 	});
 
 	test('arrays and comments by the hundred thousand', () => {
@@ -554,6 +584,8 @@ suite('review: the smaller ones', () => {
 			}
 		}
 		assert.throws(() => modify('[1]', [-1], undefined, {}), /Can not remove Array index -1/);
+		// there was only one element, and it went away whatever the index was
+		assert.throws(() => modify('[1]', [5], undefined, {}), /Can not remove Array index 5/);
 	});
 
 	test('paths can be constants', () => {
@@ -568,5 +600,11 @@ suite('review: the smaller ones', () => {
 		const text = '{ "a": 1, "b": { "c": 1, "d": 2 } }';
 		assert.strictEqual(setValue(text, [], { b: { d: 2, c: 1 }, a: 1 }).changed, false);
 		assert.strictEqual(setValue(text, [], { b: { d: 3, c: 1 }, a: 1 }).text, text.replace('2', '3'));
+		// what is new at the end goes at the end: JavaScript has its own order for the keys that are numbers
+		const roles = '{ "root": 1, "10": 2, "2": 3 }';
+		assert.strictEqual(setValue(roles, [], { ...JSON.parse(roles), new: 4 }).text, '{ "root": 1, "10": 2, "2": 3, "new": 4 }');
+		assert.strictEqual(setValue(roles, [], { ...JSON.parse(roles), new: 4 }).text, setValue(roles, ['new'], 4).text);
+		assert.strictEqual(setValue(roles, [], { new: 4, root: 1 }).text, '{ "new": 4, "root": 1 }');
+		assert.strictEqual(setValue(roles, [], { root: 1, new: 4, 2: 3 }).text, '{ "root": 1, "2": 3, "new": 4 }');
 	});
 });

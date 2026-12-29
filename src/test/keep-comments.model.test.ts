@@ -217,8 +217,14 @@ function setObject(container: Container, value: Record<string, unknown>, inMulti
 	let previous: Child | undefined;
 	const known = children(container);
 	const somethingNew = Object.keys(value).some(key => !known.some(child => child.key === key));
+	const keys = Object.keys(value);
+	const atEnd = 1 + Math.max(...keys.map((key, i) => known.some(child => child.key === key) ? i : -1));
 	for (const [key, item] of Object.entries(value)) {
 		let child = children(container).find(c => c.key === key);
+		if (atEnd > 0 && key === keys[atEnd]) { // from here on they are all new: they go at the end of the text, too
+			previous = known.filter(c => hasOwn(value, c.key)).pop()!;
+			neighbour = children(original).find(c => c.key === previous!.key);
+		}
 		if (!child) {
 			child = { key, value: newValue(original, neighbour || children(original)[0], item), lead: [], trail: '' };
 			insertEntry(container, child, previous ? { after: previous } : { before: known[0] });

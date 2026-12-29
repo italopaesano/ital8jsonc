@@ -69,12 +69,15 @@ export function format(documentText: string, range: Range | undefined, options: 
 	}
 
 	/** Whether the last token is a key without quotes: a word, and then a colon. */
-	const colon = /(?:\s|\/\/[^\r\n]*|\/\*[^]*?\*\/)*:/y;
+	const ahead = createScanner(formatText, true);
 	function isBareKey(token: SyntaxKind): boolean {
 		const isWord = token === SyntaxKind.TrueKeyword || token === SyntaxKind.FalseKeyword || token === SyntaxKind.NullKeyword
 			|| (token === SyntaxKind.Unknown && isIdentifier(scanner.getTokenValue()));
-		colon.lastIndex = scanner.getPosition();
-		return isWord && colon.test(formatText);
+		if (!isWord) {
+			return false;
+		}
+		ahead.setPosition(scanner.getPosition());
+		return ahead.scan() === SyntaxKind.ColonToken;
 	}
 
 	function scanNext(): SyntaxKind {

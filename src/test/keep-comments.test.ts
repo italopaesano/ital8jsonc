@@ -574,3 +574,30 @@ suite('keys that need care', () => {
 		gives(setValue('{ "\\u0061": 1 }', ['a'], 2), '{ "\\u0061": 2 }');
 	});
 });
+
+suite('found by breaking the code on purpose', () => {
+
+	test('what is missing is created, with objects and arrays', () => {
+		assert.strictEqual(setValue('{ "z": 1 }', ['a', 0], 1).text, '{ "z": 1, "a": [1] }');
+		assert.strictEqual(setValue('{ "z": 1 }', ['a', 0, 'b', 'c'], 1).text, '{ "z": 1, "a": [{ "b": { "c": 1 } }] }');
+		assert.strictEqual(setValue('[[1]]', [1, 'b', 0], 2).text, '[[1], { "b": [2] }]');
+	});
+
+	test('a value at the very start of its line', () => {
+		assert.strictEqual(setValue('{\n    "a":\n{}\n}', ['a', 'b'], 1).text, '{\n    "a":\n{\n    "b": 1\n}\n}');
+		assert.strictEqual(setValue('{\n    "a":\n[\n1\n]\n}', ['a'], { b: 1 }).text, '{\n    "a":\n{\n    "b": 1\n}\n}');
+	});
+
+	test('only insertValue is told about -1', () => {
+		const hint = /only insertValue takes -1/;
+		assert.throws(() => setValue('[1]', [-1], 1), hint);
+		assert.throws(() => removeValue('[1]', [-1]), hint);
+		assert.throws(() => setValue('[1]', [1.5], 1), (error: Error) => !hint.test(error.message));
+	});
+
+	test('a key written twice does not matter, if nobody changes it', () => {
+		assert.strictEqual(setValue('{ "a": 1, "a": 2, "b": 1 }', [], { a: 2, b: 3 }).text, '{ "a": 1, "a": 2, "b": 3 }');
+		assert.strictEqual(setValue('{ "a": 1, "a": 2 }', [], { a: 2, b: 3 }).text, '{ "a": 1, "a": 2, "b": 3 }');
+		assert.throws(() => setValue('{ "a": 1, "a": 2, "b": 1 }', [], { b: 1 }), { code: 'DuplicateKey' });
+	});
+});

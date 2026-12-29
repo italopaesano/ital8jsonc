@@ -416,6 +416,7 @@ function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainO
 		count.set(name!, (count.get(name!) || 0) + 1);
 	}
 	const slots = new Map<string, Slot>();
+	let last: Slot | undefined; // of those that stay
 	for (const slot of box.slots) {
 		const name = slot.name!;
 		const isChanged = !has(value, name) || !change.comparison.areEqual(old[name], value[name]);
@@ -426,9 +427,11 @@ function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainO
 			todo.push({ slot, node: slot.node!, old: old[name], value: value[name], path: [...path, name] });
 		}
 		slots.set(name, slot);
+		last = has(value, name) ? slot : last;
 	}
 
-	// New keys go after the one that comes before them in the new value.
+	// New keys go after the one that comes before them in the new value. Those at the end go at the end, also if the text
+	// has another order: JavaScript puts the keys that are numbers before the others.
 	const keys = Object.keys(value);
 	let somethingNew = false;
 	for (let i = 0; i < keys.length; i++) {
@@ -438,7 +441,9 @@ function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainO
 		}
 		if (i > first) {
 			somethingNew = true;
-			const place: Place = first > 0 ? { slot: slots.get(keys[first - 1]), side: 'after' } : { slot: box.first, side: 'before' };
+			const place: Place = first > 0
+				? { slot: i === keys.length ? last : slots.get(keys[first - 1]), side: 'after' }
+				: { slot: box.first, side: 'before' };
 			addSlots(box, place, keys.slice(first, i).map(key => newItem(key, value[key])), change.style);
 		}
 	}
@@ -454,7 +459,7 @@ function rewriteObject(change: Change, box: Box, old: PlainObject, value: PlainO
 
 /**
  * An element that is also in the new array keeps its comments, even in another position. The others are paired
- * one by one when, between two that stay, they are as many as before. If they are not, the old ones go away.
+ * one by one when, between two that stay, they are as many as before. If they are not, the old ones go away: see `align`.
  * Their comments are declared, unless the new array has nothing new: then they were simply removed.
  */
 function rewriteArray(change: Change, box: Box, old: Plain[], value: Plain[], path: Path, todo: Task[]): void {
