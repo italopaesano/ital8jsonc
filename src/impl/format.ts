@@ -5,6 +5,7 @@
 'use strict';
 
 import { Range, FormattingOptions, Edit, SyntaxKind, ScanError } from '../main.js';
+import { isIdentifier } from './parser.js';
 import { createScanner } from './scanner.js';
 import { cachedSpaces, cachedBreakLinesWithSpaces, supportedEols, SupportedEOL } from './string-intern.js';
 
@@ -67,6 +68,15 @@ export function format(documentText: string, range: Range | undefined, options: 
 		return cachedBreakLinesWithSpaces[indentType][eol as SupportedEOL][amountOfSpaces];
 	}
 
+	/** Whether the last token is a key without quotes: a word, and then a colon. */
+	const colon = /(?:\s|\/\/[^\r\n]*|\/\*[^]*?\*\/)*:/y;
+	function isBareKey(token: SyntaxKind): boolean {
+		const isWord = token === SyntaxKind.TrueKeyword || token === SyntaxKind.FalseKeyword || token === SyntaxKind.NullKeyword
+			|| (token === SyntaxKind.Unknown && isIdentifier(scanner.getTokenValue()));
+		colon.lastIndex = scanner.getPosition();
+		return isWord && colon.test(formatText);
+	}
+
 	function scanNext(): SyntaxKind {
 		let token = scanner.scan();
 		numberLineBreaks = 0;
@@ -78,6 +88,9 @@ export function format(documentText: string, range: Range | undefined, options: 
 				numberLineBreaks = 1;
 			}
 			token = scanner.scan();
+		}
+		if (isBareKey(token)) {
+			token = SyntaxKind.StringLiteral; // it is written in the same places
 		}
 		hasError = token === SyntaxKind.Unknown || scanner.getTokenError() !== ScanError.None;
 		return token;
@@ -218,22 +231,25 @@ export function format(documentText: string, range: Range | undefined, options: 
  * the comment starts: read from the middle, the rest of a comment would look like code.
  */
 function lineStartOutsideComments(text: string, offset: number): number {
-	let start = offset;
+	const lineStart = (from: number) => {
+		while (from > 0 && !isEOL(text, from - 1)) {
+			from--;
+		}
+		return from;
+	};
+	const comments: [number, number][] = [];
 	const scanner = createScanner(text);
-	let commentStart = -1;
-	do {
-		start = commentStart >= 0 ? commentStart : start;
-		commentStart = -1;
-		while (start > 0 && !isEOL(text, start - 1)) {
-			start--;
+	while (scanner.getPosition() < offset) {
+		if (scanner.scan() === SyntaxKind.BlockCommentTrivia) {
+			comments.push([scanner.getTokenOffset(), scanner.getPosition()]);
 		}
-		scanner.setPosition(0);
-		while (scanner.getPosition() < start) {
-			if (scanner.scan() === SyntaxKind.BlockCommentTrivia && scanner.getPosition() > start) {
-				commentStart = scanner.getTokenOffset();
-			}
+	}
+	let start = lineStart(offset);
+	for (let last = comments.pop(); last; last = comments.pop()) {
+		if (last[0] < start && last[1] > start) {
+			start = lineStart(last[0]); // on that line another comment may end
 		}
-	} while (commentStart >= 0);
+	}
 	return start;
 }
 

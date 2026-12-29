@@ -200,7 +200,7 @@ suite('the rules about comments', () => {
 			}
 		`, [
 			{ path: ['host'], text: '// about the host' },
-			{ path: ['host'], text: '/* on every\n       interface */' }
+			{ path: ['host', 'any'], text: '/* on every\n       interface */' }
 		]);
 		gives(setValue('{ "a": [\n  1, // one\n  2, // two\n  3\n] }', ['a'], [1, 7, 8, 3]), '{ "a": [\n  1, // one\n  7,\n  8,\n  3\n] }',
 			[{ path: ['a', 1], text: '// two' }]);
@@ -227,7 +227,7 @@ suite('the rules about comments', () => {
 			  // agreed with the customer
 			  "maxHits": 5
 			}
-		`);
+		`, [{ path: ['retryAfter'], text: '// seconds' }]); // it may have been renamed to "burst"
 	});
 
 	test('7. a key written twice is refused, not chosen', () => {
@@ -344,7 +344,7 @@ suite('setValue', () => {
 		assert.throws(() => setValue('[1]', [2], 2), /The root has 1 elements: the next one is 1, not 2/);
 		assert.throws(() => setValue('{}', ['a', 1], 2), /\["a"\] does not exist: the first element of a new array is 0, not 1/);
 		assert.throws(() => setValue('{ "a": 1 }', ['z'], 2, { after: 'x' }), /\["x"\] does not exist: nothing can be put next to it/);
-		assert.throws(() => setValue('{ "a": 1 }', ['z'], 2, { after: 'a', before: 'a' }), /only one of/);
+		assert.throws(() => setValue('{ "a": 1 }', ['z'], 2, { after: 'a', before: 'a' } as any), /only one of/);
 		const paths: any[] = ['a', [-1], [1.5], [null], [['a']], undefined];
 		for (const path of paths) {
 			const error = { name: 'TypeError', message: /^A path is an array of keys/ };
@@ -507,7 +507,7 @@ suite('texts and values of any kind', () => {
 		const deep = (levels: number) => '['.repeat(levels) + ']'.repeat(levels);
 		const path = Array.from({ length: 501 }, () => 0);
 		assert.strictEqual(insertValue(deep(501), path, 1).text, '['.repeat(501) + '1' + ']'.repeat(501));
-		assert.throws(() => parseStrict(deep(100_000)), RangeError);
+		assert.throws(() => parseStrict(deep(100_000)), { name: 'SyntaxError', code: 'TooDeep' });
 	});
 
 	test('long texts do not take long, however they are laid out', () => {
@@ -547,9 +547,9 @@ suite('found by the random tests', () => {
 	});
 
 	test('a comment is never both declared and still there', () => {
-		const text = '[\n  1,\n  2\n  , // two\n  3\n]'; // the comma is on another line
+		const text = '[\n  1,\n  2 // two\n  , 3 // three\n]'; // the comma is on another line
 		const { text: after, droppedComments } = setValue(text, [], [1, 9]);
-		assert.deepStrictEqual([after.includes('// two'), droppedComments], [false, [{ path: [1], text: '// two' }]]);
+		assert.deepStrictEqual([/two|three/.test(after), droppedComments], [false, [{ path: [1], text: '// two' }, { path: [2], text: '// three' }]]);
 	});
 });
 

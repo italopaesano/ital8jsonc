@@ -160,7 +160,7 @@ export const stripComments: (text: string, replaceCh?: string) => string = parse
  * What {@linkcode parseStrict} throws: a `SyntaxError` that says where the text is broken.
  */
 export interface JsoncSyntaxError extends SyntaxError {
-	/** The error, with the name that {@linkcode printParseErrorCode} gives to it. */
+	/** The error, with the name that {@linkcode printParseErrorCode} gives to it, or `TooDeep` for more than 1000 levels. */
 	code: string;
 	/** Where the error starts, counted from 0. */
 	offset: number;
@@ -168,6 +168,26 @@ export interface JsoncSyntaxError extends SyntaxError {
 	line: number;
 	column: number;
 }
+
+/**
+ * What {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey} throw when they
+ * refuse to do something. If the text is broken, they throw a {@linkcode JsoncSyntaxError} instead.
+ */
+export interface JsoncEditError extends Error {
+	code: EditErrorCode;
+}
+
+/**
+ * - `InvalidPath`, `InvalidValue`, `InvalidOptions` (a `TypeError`): what was given makes no sense, whatever the text is.
+ * - `PathNotFound`: the object to insert into, or the key to insert next to, does not exist.
+ * - `NotAContainer`: there is something else where the path wants an object, or an array.
+ * - `IndexOutOfRange` (a `RangeError`): the array would have a hole.
+ * - `KeyExists`: the object already has a key with that name.
+ * - `DuplicateKey`: the key is written more than once in the same object.
+ * - `InternalError`: a bug of this package. The text has not been changed.
+ */
+export type EditErrorCode = 'InvalidPath' | 'InvalidValue' | 'InvalidOptions' | 'PathNotFound' | 'NotAContainer' | 'IndexOutOfRange'
+	| 'KeyExists' | 'DuplicateKey' | 'InternalError';
 
 export interface ParseError {
 	error: ParseErrorCode;
@@ -466,14 +486,12 @@ export function modify(text: string, path: JSONPath, value: any, options: Modifi
 	let lastModifiedOffset = text.length;
 	for (let i = sortedEdits.length - 1; i >= 0; i--) {
 		let e = sortedEdits[i];
-		if (e.offset + e.length <= lastModifiedOffset) {
-			text = edit.applyEdit(text, e);
-		} else {
+		if (e.offset + e.length > lastModifiedOffset) {
 			throw new Error('Overlapping edit');
 		}
 		lastModifiedOffset = e.offset;
 	}
-	return text;
+	return edit.applyInOrder(text, sortedEdits);
 }
 
 /**
@@ -486,15 +504,15 @@ export interface EditedText {
 	text: string;
 	changed: boolean;
 	/**
-	 * The comments that could not be kept, because the value they were in, or the element they were about, is no
-	 * longer there. The comments of what you remove go away with it, and are not listed.
+	 * The comments that could not be kept, in the order of the text, because what they were about is no longer there. The
+	 * comments of what you remove go away with it, and are not listed.
 	 */
 	droppedComments: DroppedComment[];
 }
 
 export interface DroppedComment {
 	/**
-	 * Where the comment was, in the old text.
+	 * What the comment was about, in the old text: a key, an element, or the object or array it was in.
 	 */
 	path: JSONPath;
 	/**
@@ -504,18 +522,10 @@ export interface DroppedComment {
 }
 
 /**
- * Where to put a new key. Without options it goes at the end of the object.
+ * Where to put a new key: before another key of the same object, and its comments, or after it. Only one of the two.
+ * Without options it goes at the end of the object.
  */
-export interface InsertionOptions {
-	/**
-	 * Before this key of the same object, and before its comments.
-	 */
-	before?: string;
-	/**
-	 * After this key of the same object.
-	 */
-	after?: string;
-}
+export type InsertionOptions = { before?: string; after?: undefined } | { after?: string; before?: undefined };
 
 /**
  * Sets a value and keeps the comments. Only what is different is written again: with a whole object or array as value,
@@ -524,21 +534,22 @@ export interface InsertionOptions {
  * @param text JSON with comments. If it is broken, a `SyntaxError` is thrown as in {@linkcode parseStrict}.
  * @param path Keys and indexes, from the root. An empty path is the whole document. What does not exist is created;
  * for an array the index can be, at most, the one after the last element.
- * @param value Anything JSON can write.
+ * @param value Anything JSON can write. The order of the keys does not count: they stay where they are.
  * @param options Where to put the key, if it is new.
+ * @throws A {@linkcode JsoncEditError} if it cannot be done.
  */
-export const setValue: (text: string, path: JSONPath, value: unknown, options?: InsertionOptions) => EditedText = keepComments.setValue;
+export const setValue: (text: string, path: readonly Segment[], value: unknown, options?: InsertionOptions) => EditedText = keepComments.setValue;
 
 /**
  * Inserts a value and keeps the comments. In an array, the last segment of the path is the index the new element will
  * have, or -1 to add it at the end. In an object it is a key that must not exist yet.
  */
-export const insertValue: (text: string, path: JSONPath, value: unknown, options?: InsertionOptions) => EditedText = keepComments.insertValue;
+export const insertValue: (text: string, path: readonly Segment[], value: unknown, options?: InsertionOptions) => EditedText = keepComments.insertValue;
 
 /**
  * Removes a key or an array element, together with its comments. If it does not exist, nothing changes.
  */
-export const removeValue: (text: string, path: JSONPath) => EditedText = keepComments.removeValue;
+export const removeValue: (text: string, path: readonly Segment[]) => EditedText = keepComments.removeValue;
 
 /**
  * Renames a key, which stays in its place with its value and its comments. If it does not exist, nothing changes. If the
@@ -547,4 +558,4 @@ export const removeValue: (text: string, path: JSONPath) => EditedText = keepCom
  * @param path The path of the key with its old name.
  * @param newKey The new name.
  */
-export const renameKey: (text: string, path: JSONPath, newKey: string) => EditedText = keepComments.renameKey;
+export const renameKey: (text: string, path: readonly Segment[], newKey: string) => EditedText = keepComments.renameKey;

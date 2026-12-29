@@ -6,9 +6,9 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { applyEdits, createScanner, format, insertValue, JSONPath, modify, Node, parseStrict, removeValue, setValue, SyntaxKind } from '../main.js';
-import { commentsIn, countBreaks, readBox } from '../impl/layout.js';
+import { applyEdits, createScanner, EditedText, format, InsertionOptions, insertValue, JSONPath, modify, Node, parseStrict, removeValue, setValue, SyntaxKind } from '../main.js';
 import { parseTreeStrict } from '../impl/strict.js';
+import { owners as readOwners } from './oracle.js';
 import { Random, rounds } from './random.js';
 
 // Texts laid out in the worst possible way: comments and line breaks anywhere they are allowed, commas at the start of
@@ -46,21 +46,7 @@ class MessyText {
 
 /** For each comment, what it is about. */
 function owners(text: string): Map<string, string> {
-	const found = new Map<string, string>();
-	const give = (from: number, to: number, owner: unknown[]) => commentsIn(text, from, to).forEach(comment => found.set(/#\d+#/.exec(comment)![0], JSON.stringify(owner)));
-	const visit = (node: Node, path: JSONPath) => {
-		if (!node.children) {
-			return;
-		}
-		give(node.offset, node.offset + node.length, [...path, { free: true }]);
-		readBox(text, node).slots.forEach((slot, i) => {
-			const slotPath = [...path, slot.node.type === 'property' ? slot.node.children![0].value : i];
-			give(slot.start, slot.end, slotPath);
-			visit(slot.node.type === 'property' ? slot.node.children![1] : slot.node, slotPath);
-		});
-	};
-	visit(parseTreeStrict(text), []);
-	return found;
+	return new Map(readOwners(text).map(({ comment, path }) => [/#\d+#/.exec(comment)![0], JSON.stringify(path)]));
 }
 
 function containers(node: Node, path: JSONPath = []): { node: Node; path: JSONPath }[] {
@@ -112,12 +98,6 @@ suite('keeping comments in messy texts', () => {
 				return;
 			}
 			const childPath = [...path, child.type === 'property' ? child.children![0].value : index];
-			const [previous, slot] = [index - 1, index].map(i => readBox(text, node).slots[i]);
-			if (previous && !node.children![index + 1] && slot.comma < 0 && countBreaks(text, previous.valueEnd, previous.comma) > 0) {
-				// The comma of the one before goes away. It was on another line than its value, and what is written
-				// after the comma stays there: it is still below the value, but no longer beside it.
-				return;
-			}
 			const result = removeValue(text, childPath);
 			sameOwners(`removeValue ${JSON.stringify(childPath)}`, text, result.text, owner =>
 				startsWith(owner, childPath) ? undefined : node.type === 'array' ? shift(owner, path, index, -1) : owner);
@@ -135,15 +115,14 @@ suite('keeping comments in messy texts', () => {
 				return;
 			}
 			const near = node.children![index];
-			const options = near ? { [random.pick(['before', 'after'])]: near.children![0].value } : {};
+			const options: InsertionOptions = near ? { [random.pick(['before', 'after'])]: near.children![0].value } : {};
 			const result = insertValue(text, [...path, 'new'], value, options);
 			sameOwners(`insertValue ${JSON.stringify([...path, 'new'])} ${JSON.stringify(options)}`, text, result.text, owner => owner);
 		});
 	});
 
 	test('modify gives the right value and loses no comment, formatted or not', () => {
-		eachText((random, bareText, { path }) => {
-			const text = bareText.replace(/([{,\s/])([a-d])(?=(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*:)/g, '$1"$2"'); // modify wants the quotes
+		eachText((random, text, { path }) => {
 			const holder = path.reduce<any>((value, segment) => value[segment], parseStrict(text));
 			const isArray = Array.isArray(holder);
 			const keys = Object.keys(holder);
@@ -211,7 +190,12 @@ suite('keeping comments in messy texts', () => {
 			};
 			const old = parseStrict(text);
 			const value = change(old);
-			const result = setValue(text, [], value);
+			let result: EditedText;
+			try {
+				result = setValue(text, [], value);
+			} catch (error) {
+				throw new Error(`${(error as Error).message}\n${text}\n=> ${JSON.stringify(value)}`);
+			}
 			const explain = `${text}\n=> ${JSON.stringify(value)}\n${result.text}\n${JSON.stringify(result.droppedComments)}`;
 			assert.deepStrictEqual(parseStrict(result.text), value, explain);
 

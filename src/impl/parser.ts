@@ -130,7 +130,7 @@ export function getLocation(text: string, position: number): Location {
 					previousNode = undefined;
 				}
 			}
-		});
+		}, { allowTrailingComma: true, allowUnquotedKeys: true });
 	} catch (e) {
 		if (e !== earlyReturnException) {
 			throw e;

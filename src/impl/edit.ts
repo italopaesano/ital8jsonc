@@ -6,8 +6,9 @@
 
 import { Edit, ParseError, Node, JSONPath, Segment, ModificationOptions } from '../main.js';
 import { format, isEOL } from './format.js';
-import { addTo, Item, Place, removeFrom } from './keep-comments.js';
+import { readBox, readStyle, writeBox } from './layout.js';
 import { parseTree, findNodeAtLocation } from './parser.js';
+import { addSlots, Item, newSlot, Place, removeSlot } from './pieces.js';
 
 export function removeProperty(text: string, path: JSONPath, options: ModificationOptions): Edit[] {
 	return setProperty(text, path, void 0, options);
@@ -16,7 +17,7 @@ export function removeProperty(text: string, path: JSONPath, options: Modificati
 export function setProperty(text: string, originalPath: JSONPath, value: any, options: ModificationOptions): Edit[] {
 	const path = originalPath.slice();
 	const errors: ParseError[] = [];
-	const root = parseTree(text, errors, { allowTrailingComma: true });
+	const root = parseTree(text, errors, { allowTrailingComma: true, allowUnquotedKeys: true });
 	let parent: Node | undefined = void 0;
 
 	let lastSegment: Segment | undefined = void 0;
@@ -49,6 +50,8 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 		}
 		return withFormatting(text, { offset: root ? root.offset : 0, length: root ? root.length : 0, content: JSON.stringify(value) }, options);
 	} else if (parent.type === 'object' && typeof lastSegment === 'string' && Array.isArray(parent.children)) {
+		// a key without its value, before the bracket, is as long as if the bracket was part of it
+		const endOf = (property: Node) => Math.min(property.offset + property.length, parent!.offset + parent!.length - 1);
 		const existing = findNodeAtLocation(parent, [lastSegment]);
 		if (existing !== void 0) {
 			if (value === void 0) { // delete
@@ -57,11 +60,10 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 				}
 				const propertyIndex = parent.children.indexOf(existing.parent);
 				let removeBegin: number;
-				let removeEnd = existing.parent.offset + existing.parent.length;
+				let removeEnd = endOf(existing.parent);
 				if (propertyIndex > 0) {
 					// remove the comma of the previous node
-					let previous = parent.children[propertyIndex - 1];
-					removeBegin = previous.offset + previous.length;
+					removeBegin = endOf(parent.children[propertyIndex - 1]);
 				} else {
 					removeBegin = parent.offset + 1;
 					if (parent.children.length > 1) {
@@ -83,8 +85,7 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 			const index = options.getInsertionIndex ? options.getInsertionIndex(parent.children.map(p => p.children![0].value)) : parent.children.length;
 			let edit: Edit;
 			if (index > 0) {
-				let previous = parent.children[index - 1];
-				edit = { offset: previous.offset + previous.length, length: 0, content: ',' + newProperty };
+				edit = { offset: endOf(parent.children[index - 1]), length: 0, content: ',' + newProperty };
 			} else if (parent.children.length === 0) {
 				edit = { offset: parent.offset + 1, length: 0, content: newProperty };
 			} else {
@@ -94,7 +95,7 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 		}
 	} else if (parent.type === 'array' && typeof lastSegment === 'number' && Array.isArray(parent.children)) {
 		const insertIndex = lastSegment;
-		if (insertIndex === -1) {
+		if (insertIndex === -1 && value !== void 0) {
 			// Insert
 			const newProperty = `${JSON.stringify(value)}`;
 			let edit: Edit;
@@ -153,9 +154,23 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
  * a missing comma is reported there.
  */
 function isSound(parent: Node, errors: ParseError[]): boolean {
-	const isInside = (offset: number, node: Node) => offset > node.offset && offset < node.offset + node.length;
-	return !errors.some(({ offset }) => offset >= parent.offset && offset <= parent.offset + parent.length
-		&& !parent.children!.some(child => isInside(offset, child)));
+	const children = parent.children!;
+	if (children.some(child => child.type === 'property' && child.children!.length < 2)) {
+		return false; // a key without its value: it is not known where it ends
+	}
+	let next = 0; // errors and children are both in the order of the text
+	for (const { offset } of errors) {
+		if (offset < parent.offset || offset > parent.offset + parent.length) {
+			continue;
+		}
+		while (next < children.length && children[next].offset + children[next].length <= offset) {
+			next++;
+		}
+		if (next === children.length || offset <= children[next].offset) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /**
@@ -165,33 +180,42 @@ function isSound(parent: Node, errors: ParseError[]): boolean {
 function changeChildren(text: string, root: Node, parent: Node, segment: Segment, value: any, options: ModificationOptions): string | undefined {
 	const children = parent.children!;
 	const count = children.length;
+	const box = () => readBox(text, parent);
+	const written = (changed: ReturnType<typeof box>) => text.substring(0, parent.offset) + writeBox(changed) + text.substring(parent.offset + parent.length);
+	const remove = (index: number) => {
+		const changed = box();
+		removeSlot(changed, changed.slots[index], true);
+		return written(changed);
+	};
+	const add = (index: number, side: Place['side'], key: string) => {
+		const changed = box();
+		const item: Item = { needsLines: false, build: () => newSlot(undefined, key, JSON.stringify(value)) };
+		addSlots(changed, { slot: changed.slots[index], side }, [item], readStyle(text, root));
+		return written(changed);
+	};
+
 	if (parent.type === 'object' && typeof segment === 'string') {
 		const existing = findNodeAtLocation(parent, [segment]);
 		if (value === void 0) {
-			return existing && existing.parent && removeFrom(text, parent, children.indexOf(existing.parent), true);
+			return existing && existing.parent && remove(children.indexOf(existing.parent));
 		}
 		if (existing) {
 			return undefined;
 		}
 		const index = options.getInsertionIndex ? options.getInsertionIndex(children.map(p => p.children![0].value)) : count;
-		const place: Place = index > 0 ? { index: Math.min(index, count) - 1, side: 'after' } : { index: 0, side: 'before' };
-		return addTo(text, root, parent, place, [unformatted(`${JSON.stringify(segment)}: ${JSON.stringify(value)}`)]);
+		const key = `${JSON.stringify(segment)}: `;
+		return index > 0 ? add(Math.min(index, count) - 1, 'after', key) : add(0, 'before', key);
 	}
 	if (parent.type === 'array' && typeof segment === 'number') {
 		if (value === void 0) {
-			return children[segment] && removeFrom(text, parent, segment, true);
+			return children[segment] && remove(segment);
 		}
 		if (segment >= 0 && segment < count && !options.isArrayInsertion) {
 			return undefined;
 		}
-		const place: Place = segment >= 0 && segment < count ? { index: segment, side: 'before' } : { index: count - 1, side: 'after' };
-		return addTo(text, root, parent, place, [unformatted(JSON.stringify(value))]);
+		return segment >= 0 && segment < count ? add(segment, 'before', '') : add(count - 1, 'after', '');
 	}
 	return undefined;
-}
-
-function unformatted(content: string): Item {
-	return { needsLines: false, print: () => ({ head: content, tail: '' }) };
 }
 
 /** The smallest edit that turns a text into another. */
@@ -229,9 +253,9 @@ function withFormatting(text: string, edit: Edit, options: ModificationOptions, 
 	const edits = format(newText, { offset: begin, length: end - begin }, { ...options.formattingOptions, keepLines: false });
 
 	// apply the formatting edits and track the begin and end offsets of the changes
+	newText = applyInOrder(newText, edits);
 	for (let i = edits.length - 1; i >= 0; i--) {
 		const edit = edits[i];
-		newText = applyEdit(newText, edit);
 		begin = Math.min(begin, edit.offset);
 		end = Math.max(end, edit.offset + edit.length);
 		end += edit.content.length - edit.length;
@@ -243,6 +267,18 @@ function withFormatting(text: string, edit: Edit, options: ModificationOptions, 
 
 export function applyEdit(text: string, edit: Edit): string {
 	return text.substring(0, edit.offset) + edit.content + text.substring(edit.offset + edit.length);
+}
+
+/** Applies edits that are in the order of the text, and do not overlap: all at once, or thousands would take minutes. */
+export function applyInOrder(text: string, edits: Edit[]): string {
+	const pieces: string[] = [];
+	let end = 0;
+	for (const edit of edits) {
+		pieces.push(text.substring(end, edit.offset), edit.content);
+		end = edit.offset + edit.length;
+	}
+	pieces.push(text.substring(end));
+	return pieces.join('');
 }
 
 export function isWS(text: string, offset: number) {

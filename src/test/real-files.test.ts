@@ -125,10 +125,8 @@ for (const file of FILES) {
 				assert.deepStrictEqual(getNodePath(node), place.path);
 				assert.deepStrictEqual(getNodePath(findNodeAtOffset(root, place.valueStart)!), place.path);
 			}
-			if (!styles.bare) { // getLocation does not know keys without quotes
-				for (const place of scalars) {
-					assert.deepStrictEqual(getLocation(text, place.valueStart).path, place.path);
-				}
+			for (const place of scalars) {
+				assert.deepStrictEqual(getLocation(text, place.valueStart).path, place.path);
 			}
 
 			// the events of visit are enough to count everything again
@@ -299,9 +297,6 @@ for (const file of FILES) {
 		});
 
 		test('modify: the right value, and no comment lost', () => {
-			if (styles.bare) {
-				return; // modify does not know keys without quotes
-			}
 			const formattingOptions = { insertSpaces: !text.includes('\n\t'), tabSize: /\n( +)\S/.exec(text)?.[1].length ?? 2, eol };
 			for (const place of few(items)) {
 				const options = random.once(2) ? { formattingOptions } : {};

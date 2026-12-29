@@ -60,7 +60,7 @@
   },
   "scripts": {
     "prepack": "npm run clean && npm test && npm run remove-sourcemap-refs",
-    "compile": "npm run compile:esm && npm run compile:cjs",
+    "compile": "npm run compile:esm && npm run compile:cjs && node ./build/plain-enums.cjs",
     "compile:esm": "tsc -p ./src",
     "compile:cjs": "tsc -p ./src/tsconfig.cjs.json && node ./build/mark-cjs.cjs",
     "remove-sourcemap-refs": "node ./build/remove-sourcemap-refs.cjs",
