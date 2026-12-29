@@ -1,6 +1,6 @@
 # ital8jsonc
 
-0.1.0, not released yet
+0.1.0 2026-12-29
 =================
 - first version of the fork, from `jsonc-parser` at commit `edc18ef` (after `4.0.0-next.2`).
 - new functions that change a text and keep its comments: `setValue`, `insertValue`, `removeValue`, `renameKey`.
