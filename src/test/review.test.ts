@@ -565,6 +565,18 @@ suite('review: keys without quotes, in all the functions', () => {
 		}
 	});
 
+	test('whatever there is between the key and the colon', () => {
+		for (const word of ['foo', 'true', 'false', 'null']) {
+			for (const between of ['', ' ', '\n', ' /* c */ ', ' // c\n', '\n\n']) {
+				for (const options of [{ tabSize: 2, insertSpaces: true }, { tabSize: 2, insertSpaces: true, keepLines: true }]) {
+					const [a, b] = [`"${word}"`, word].map(key => `{"x":[1],${key}${between}:1,${key}2${between}:{}}`.replace(`${key}2`, key.startsWith('"') ? `"${word}2"` : `${word}2`));
+					const [quotedResult, bareResult] = [a, b].map(text => applyEdits(text, format(text, undefined, options)));
+					assert.strictEqual(bareResult, quotedResult.replace(/"(\w+)"(?!x)/g, (all, key) => key === 'x' ? all : key), JSON.stringify(b));
+				}
+			}
+		}
+	});
+
 	test('parse, parseTree and visit still need to be told', () => {
 		assert.deepStrictEqual(parse('{ a: 1 }'), {});
 		assert.deepStrictEqual(parse('{ a: 1 }', [], { allowUnquotedKeys: true }), { a: 1 });

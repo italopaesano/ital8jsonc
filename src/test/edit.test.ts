@@ -439,6 +439,16 @@ suite('JSON - edits', () => {
 		}
 	});
 
+	test('an error before or after it: the comments are kept all the same', () => {
+		const inside = '{\n    "a": 1, // a\n    "b": 2 // b\n  }';
+		for (const [before, after] of [['{ "x": tru, "o": ', ' }'], ['{ "o": ', ', "x": tru }'], ['{ "x": tru, "o": ', ', "y": tru }'], ['[tru, ', ']'], ['{ "x" 1, "o": ', '']]) {
+			const path = before.startsWith('[') ? [0] : ['o']; // the parser leaves out what it cannot read
+			const change = (key: string, value: unknown) => applyEdits(before + inside + after, modify(before + inside + after, [...path, key], value, {}));
+			assert.strictEqual(change('b', undefined), before + '{\n    "a": 1 // a\n  }' + after);
+			assert.strictEqual(change('c', 3), before + '{\n    "a": 1, // a\n    "b": 2, // b\n    "c": 3\n  }' + after);
+		}
+	});
+
 	test('texts that are broken right where the change goes: as in jsonc-parser', () => {
 		const at = (index: number): ModificationOptions => ({ getInsertionIndex: () => index });
 		const insertion: ModificationOptions = { isArrayInsertion: true };
