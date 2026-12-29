@@ -12,6 +12,7 @@
   text when it removes the only property, or one that is followed by the bracket on the same line.
 - `modify`, when it cannot add something, calls it by its name: it said "index" for a property, and "property" for an index.
 - `modify` no longer writes `undefined`, when asked to remove the element `-1`, nor breaks a text that ends right after a key.
+- `modify` on a text without its last bracket no longer takes the one of the value before it, and keeps the comments.
 - `format` no longer breaks a comment on several lines when the range starts inside it.
 - `format`, `modify` and `applyEdits` take a time that grows with the length of the text, and no longer with its square.
 - `ScanError`, `SyntaxKind` and `ParseErrorCode` are plain enums in the types: with `isolatedModules`, TypeScript refused

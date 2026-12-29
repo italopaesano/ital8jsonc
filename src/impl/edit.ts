@@ -4,11 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 'use strict';
 
-import { Edit, ParseError, Node, JSONPath, Segment, ModificationOptions } from '../main.js';
+import { Edit, ParseError, Node, JSONPath, Segment, ModificationOptions, SyntaxKind } from '../main.js';
 import { format, isEOL } from './format.js';
 import { Lines, readBox, readStyle, writeBox } from './layout.js';
 import { parseTree, findNodeAtLocation } from './parser.js';
 import { addSlots, Item, newSlot, Place, removeSlot } from './pieces.js';
+import { createScanner } from './scanner.js';
 
 export function removeProperty(text: string, path: JSONPath, options: ModificationOptions): Edit[] {
 	return setProperty(text, path, void 0, options);
@@ -35,7 +36,7 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 		}
 	}
 
-	if (root && parent && Array.isArray(parent.children) && isSound(parent, errors)) {
+	if (root && parent && Array.isArray(parent.children) && isSound(text, parent, errors)) {
 		const newText = changeChildren(text, root, parent, lastSegment!, value, options);
 		if (newText !== undefined) {
 			return withFormatting(text, difference(text, newText), options, true);
@@ -51,9 +52,8 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 		return withFormatting(text, { offset: root ? root.offset : 0, length: root ? root.length : 0, content: JSON.stringify(value) }, options);
 	} else if (parent.type === 'object' && typeof lastSegment === 'string' && Array.isArray(parent.children)) {
 		// a key without its value, before the bracket, is as long as if the bracket was part of it
-		const parentEnd = parent.offset + parent.length;
-		const lastValue = text[parentEnd - 1] === '}' ? parentEnd - 1 : parentEnd; // the bracket may be missing
-		const endOf = (property: Node) => Math.min(property.offset + property.length, lastValue);
+		const contentEnd = endOfContent(text, parent);
+		const endOf = (property: Node) => Math.min(property.offset + property.length, contentEnd);
 		const existing = findNodeAtLocation(parent, [lastSegment]);
 		if (existing !== void 0) {
 			if (value === void 0) { // delete
@@ -115,13 +115,12 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 			let edit: Edit;
 			if (parent.children.length === 1) {
 				// only item
-				edit = { offset: parent.offset + 1, length: parent.length - 2, content: '' };
+				edit = { offset: parent.offset + 1, length: endOfContent(text, parent) - parent.offset - 1, content: '' };
 			} else if (parent.children.length - 1 === removalIndex) {
 				// last item
 				let previous = parent.children[removalIndex - 1];
 				let offset = previous.offset + previous.length;
-				let parentEndOffset = parent.offset + parent.length;
-				edit = { offset, length: parentEndOffset - 1 - offset, content: '' };
+				edit = { offset, length: endOfContent(text, parent) - offset, content: '' };
 			} else {
 				edit = { offset: toRemove.offset, length: parent.children[removalIndex + 1].offset - toRemove.offset, content: '' };
 			}
@@ -155,14 +154,17 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
  * Whether the text between the children is right. Inside of them there can be any error, but not at their very start:
  * a missing comma is reported there.
  */
-function isSound(parent: Node, errors: ParseError[]): boolean {
+function isSound(text: string, parent: Node, errors: ParseError[]): boolean {
 	const children = parent.children!;
 	if (children.some(child => child.type === 'property' && child.children!.length < 2)) {
 		return false; // a key without its value: it is not known where it ends
 	}
+	if (!isClosed(text, parent)) {
+		return false;
+	}
 	let next = 0; // errors and children are both in the order of the text
 	for (const { offset } of errors) {
-		if (offset < parent.offset || offset > parent.offset + parent.length) {
+		if (offset < parent.offset || offset >= parent.offset + parent.length) {
 			continue;
 		}
 		while (next < children.length && children[next].offset + children[next].length <= offset) {
@@ -173,6 +175,26 @@ function isSound(parent: Node, errors: ParseError[]): boolean {
 		}
 	}
 	return true;
+}
+
+/** Whether it has its own bracket at the end. If it does not, what it seems to end with can be of the last child. */
+function isClosed(text: string, parent: Node): boolean {
+	let last: Node | undefined = parent.children![parent.children!.length - 1];
+	if (last && last.type === 'property' && last.children!.length < 2) {
+		last = last.children![0]; // a key without its value
+	}
+	const scanner = createScanner(text, true);
+	scanner.setPosition(last ? last.offset + last.length : parent.offset + 1);
+	let token = SyntaxKind.Unknown;
+	while (scanner.getPosition() < parent.offset + parent.length) {
+		token = scanner.scan();
+	}
+	return token === (parent.type === 'array' ? SyntaxKind.CloseBracketToken : SyntaxKind.CloseBraceToken);
+}
+
+/** Where the content of an object or an array ends: before its bracket, if it is there. */
+function endOfContent(text: string, parent: Node): number {
+	return parent.offset + parent.length - (isClosed(text, parent) ? 1 : 0);
 }
 
 /**

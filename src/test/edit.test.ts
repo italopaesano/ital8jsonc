@@ -441,8 +441,8 @@ suite('JSON - edits', () => {
 
 	test('an error before or after it: the comments are kept all the same', () => {
 		const inside = '{\n    "a": 1, // a\n    "b": 2 // b\n  }';
-		for (const [before, after] of [['{ "x": tru, "o": ', ' }'], ['{ "o": ', ', "x": tru }'], ['{ "x": tru, "o": ', ', "y": tru }'], ['[tru, ', ']'], ['{ "x" 1, "o": ', '']]) {
-			const path = before.startsWith('[') ? [0] : ['o']; // the parser leaves out what it cannot read
+		for (const [before, after] of [['{ "x": tru, "o": ', ' }'], ['{ "o": ', ', "x": tru }'], ['{ "x": tru, "o": ', ', "y": tru }'], ['[tru, ', ']'], ['{ "x" 1, "o": ', ''], ['{ "o": ', ''], ['[', ', 1'], ['[{ "y": [', '']]) {
+			const path = before.startsWith('[{') ? [0, 'y', 0] : before.startsWith('[') ? [0] : ['o']; // the parser leaves out what it cannot read
 			const change = (key: string, value: unknown) => applyEdits(before + inside + after, modify(before + inside + after, [...path, key], value, {}));
 			assert.strictEqual(change('b', undefined), before + '{\n    "a": 1 // a\n  }' + after);
 			assert.strictEqual(change('c', 3), before + '{\n    "a": 1, // a\n    "b": 2, // b\n    "c": 3\n  }' + after);
@@ -463,6 +463,17 @@ suite('JSON - edits', () => {
 			['{"x"}', ['a'], 1, '{"x","a": 1}'],
 			['{ "o": {x}, "b": 1 }', ['a'], 1, '{ "o": {x}, "b": 1, "a": 1 }'], // the broken part is somewhere else
 			['{"x"', ['a'], 1, '{"x","a": 1'], // there is no bracket either
+			['{"a": 1, "b": {"c": 1}', ['b', 'c'], undefined, '{"a": 1, "b": {}'], // the bracket that is there is of "b"
+			['{"a": 1, "b": {"c": 1}', ['b'], undefined, '{"a": 1'],
+			['{"a": 1, "b": {"c": 1}', ['d'], 2, '{"a": 1, "b": {"c": 1},"d": 2'],
+			['[1, [2]', [-1], 3, '[1, [2],3'],
+			['[1, [2]', [1], undefined, '[1'],
+			['[[2]', [0], undefined, '['],
+			['[12', [0], undefined, '['],
+			['[1, 23', [1], undefined, '[1'],
+			['{"a": 12 ', ['b'], 3, '{"a": 12,"b": 3 '],
+			['{"a": 12 ', ['a'], undefined, '{ '],
+			['[12 // x', [-1], 3, '[12,3 // x'],
 			['{"b": 1,"x"', ['a'], 1, '{"b": 1,"x","a": 1'],
 			['{"b": 1,"x"', ['x'], undefined, '{"b": 1,"x"'],
 			['{"o": {x}', ['o', 'a'], 1, '{"o": {x,"a": 1}'],
