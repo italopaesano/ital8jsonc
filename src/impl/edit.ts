@@ -51,7 +51,9 @@ export function setProperty(text: string, originalPath: JSONPath, value: any, op
 		return withFormatting(text, { offset: root ? root.offset : 0, length: root ? root.length : 0, content: JSON.stringify(value) }, options);
 	} else if (parent.type === 'object' && typeof lastSegment === 'string' && Array.isArray(parent.children)) {
 		// a key without its value, before the bracket, is as long as if the bracket was part of it
-		const endOf = (property: Node) => Math.min(property.offset + property.length, parent!.offset + parent!.length - 1);
+		const parentEnd = parent.offset + parent.length;
+		const lastValue = text[parentEnd - 1] === '}' ? parentEnd - 1 : parentEnd; // the bracket may be missing
+		const endOf = (property: Node) => Math.min(property.offset + property.length, lastValue);
 		const existing = findNodeAtLocation(parent, [lastSegment]);
 		if (existing !== void 0) {
 			if (value === void 0) { // delete

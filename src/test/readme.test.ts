@@ -73,6 +73,27 @@ suite('README', () => {
 		assert.ok(!/2\. "a"/.test(without('tags', 0)) && /1\. "b"/.test(without('tags', 0)));
 	});
 
+	test('the errors in the table are those that exist', () => {
+		const source = fs.readFileSync(path.resolve('src/main.ts'), 'utf8');
+		const [, type] = /export type EditErrorCode = ([^;]*);/.exec(source)!;
+		const codes = [...type.matchAll(/'(\w+)'/g)].map(([, code]) => code);
+		const table = [...readme.matchAll(/^\| `(\w+)` \| `\w*Error` \|/gm)].map(([, code]) => code);
+		assert.deepStrictEqual([...table, 'InternalError'], codes);
+	});
+
+	test('the types it shows are those that exist', () => {
+		// each interface, without comments and blanks: a field that is missing there would never be found
+		const source = fs.readFileSync(path.resolve('src/main.ts'), 'utf8');
+		const interfaces = (text: string) => new Map([...text.matchAll(/^export interface (\w+) \{\r?\n([^]*?)^\}/gm)].map(([, name, body]) =>
+			[name, body.replace(/\/\*[^]*?\*\//g, '').split('\n').map(line => line.replace(/^\s*(readonly )?|\s+$/g, '').replace(/;$/, '')).filter(line => line).sort()]));
+		const real = interfaces(source);
+		const shown = interfaces(readme);
+		assert.ok(shown.size >= 8, `only ${shown.size}`);
+		for (const [name, fields] of shown) {
+			assert.deepStrictEqual(fields.map(field => field.split('(')[0]), real.get(name)!.map(field => field.split('(')[0]), name);
+		}
+	});
+
 	test('the functions it names exist', () => {
 		for (const [, name] of readme.split('\nAPI\n---')[0].matchAll(/`(\w+)\(/g)) {
 			assert.strictEqual(typeof (library as Record<string, unknown>)[name], 'function', name);
