@@ -6,7 +6,9 @@ uses in its settings files.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> **Work in progress, not on npm yet.** The names of the functions can still change.
+```
+npm install ital8jsonc
+```
 
 ```js
 import { setValue } from 'ital8jsonc';
@@ -103,6 +105,42 @@ delete config.debug;
 setValue(text, [], config).text;   // the rest is as it was, comments included
 ```
 
+The other three, on this text:
+
+```js
+const rules = `{
+  "rules": [
+    "/admin", // only for us
+    "/old"
+  ],
+  // to be removed in 2027
+  "legacy": true
+}`;
+```
+
+```js
+insertValue(rules, ['rules', 1], '/api').text;      // before "/old"; -1 is the end
+// {
+//   "rules": [
+//     "/admin", // only for us
+//     "/api",
+//     "/old"
+//   ],
+//   // to be removed in 2027
+//   "legacy": true
+// }
+
+removeValue(rules, ['legacy']).text;                // its comment goes with it, and the comma that is not needed
+// {
+//   "rules": [
+//     "/admin", // only for us
+//     "/old"
+//   ]
+// }
+
+renameKey(rules, ['legacy'], 'compatible').text;    // the rest is the same text
+```
+
 ### Who owns a comment
 
 ```jsonc
@@ -129,6 +167,23 @@ setValue(text, [], config).text;   // the rest is as it was, comments included
 
 One limit: a comma at the start of a line, instead of at the end of the line before, may leave the comment that follows it
 below its value instead of beside it.
+
+Compared with jsonc-parser
+--------------------------
+
+On the 17 [test files](./src/test/files) that have quotes around their keys, removing each value and adding one to each
+object and array, with `modify` and the same options:
+
+| | jsonc-parser 3.3.1 | jsonc-parser 4.0.0-next.2 | ital8jsonc |
+|---|---|---|---|
+| Values removed | 692 | 692 | 692 |
+| … the text can no longer be read, or says something else | 22 | 5 | 0 |
+| … comments lost, or left to something else, by the rules above | 155 | 155 | 0 |
+| Values added | 204 | 204 | 204 |
+| … the comment of the last value goes to the new one | 17 | 17 | 0 |
+
+`jsonc-parser` is still what you want to read and format JSON with comments, and to work on it in an editor: here it is, with
+the same names. It never promised to know whose a comment is.
 
 API
 ---
