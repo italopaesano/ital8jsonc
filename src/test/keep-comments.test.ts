@@ -7,9 +7,9 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../main.js';
-import { edited } from '../impl/keep-comments.js';
-import { Lines, readBox, writeBox } from '../impl/layout.js';
-import { removeSlot } from '../impl/pieces.js';
+import { commonPart, edited } from '../impl/keep-comments.js';
+import { Lines, readBox, readStyle, writeBox } from '../impl/layout.js';
+import { addSlots, newItem, removeSlot } from '../impl/pieces.js';
 import { parseTreeStrict } from '../impl/strict.js';
 import { Random, rounds } from './random.js';
 
@@ -626,15 +626,34 @@ suite('found by breaking the code on purpose', () => {
 		gives(removeValue('[\n  1 // one\n  , 2,\n]', [1]), '[\n  1, // one\n]');
 		gives(removeValue('[\n  1\n  , 2,\n]', [1]), '[\n  1,\n]');
 		gives(removeValue('[1 /* one */\n, 2,]', [1]), '[1 /* one */,]');
+		gives(removeValue('[\n  1 /* one */\n  , 2,\n]', [1]), '[\n  1, /* one */\n]');
 	});
 
 	test('commas in the most unlikely places', () => {
 		gives(removeValue('[1 /* one */\n, 2, 3]', [1]), '[1, /* one */\n3]');
-		gives(insertValue('[1\n, 2, 3]', [-1], 4), '[1\n, 2, 3, 4]');
+		gives(insertValue('[1\n  , 2, 3]', [-1], 4), '[1\n  , 2, 3, 4]');
 		gives(insertValue('[\n    1\n,   2\n]', [-1], 3), '[\n    1\n,   2\n,   3\n]');
 		gives(insertValue('[\n  1\n  ,2\n]', [-1], 3), '[\n  1\n  ,2\n  ,3\n]');
 		gives(insertValue('[\n  1\n  , /* two */ 2\n]', [-1], 3), '[\n  1\n  , /* two */ 2\n  , 3\n]');
 		gives(removeValue('[\n    1\n  , // a\n\n    // b\n\n    2\n]', [0]), '[\n    // a\n    // b\n    2\n]');
+		gives(removeValue('[\n    1\n  , /* a */ /* b */ 2\n]', [0]), '[\n    /* a */ /* b */ 2\n]');
+	});
+
+	test('the part in common is the longest', () => {
+		for (let seed = 1; seed <= rounds(2000); seed++) {
+			const random = new Random(seed * 1299647);
+			const [old, value] = [0, 1].map(() => Array.from({ length: random.below(8) }, () => random.pick(['a', 'b', 'c'])));
+			const common = commonPart(old, value);
+			common.forEach(([i, j], n) => assert.ok(old[i] === value[j] && (n === 0 || (i > common[n - 1][0] && j > common[n - 1][1]))));
+			let longest = 0;
+			for (let mask = 0; mask < 1 << old.length; mask++) { // all the ways to leave something out
+				const some = old.filter((_, i) => mask & 1 << i);
+				let next = 0;
+				value.forEach(item => { next += item === some[next] ? 1 : 0; });
+				longest = next === some.length ? Math.max(longest, some.length) : longest;
+			}
+			assert.strictEqual(common.length, longest, `${old} ${value}`);
+		}
 	});
 
 	test('new values are in line with those that are there, whatever the rest of the text does', () => {
@@ -659,17 +678,28 @@ suite('found by breaking the code on purpose', () => {
 		gives(setValue(text, [], [1, 9]), '[\n  1,\n\n  // section\n\n  // another\n\n  9\n\n  // end\n]');
 	});
 
-	test('removing in any order leaves the same comments of nobody', () => {
+	test('removing and adding, in any order, leaves the same comments of nobody', () => {
 		const text = '{\n  // s0\n\n  "a": 1, // a\n\n  // s1\n\n  "b": 2, "c": 3,\n\n  // s2\n\n  "d": 4 // d\n\n  // s3\n}';
 		for (let seed = 1; seed <= rounds(200); seed++) {
 			const random = new Random(seed * 1299689);
-			const box = readBox(text, parseTreeStrict(text), new Lines(text));
-			const left = new Set(['a', 'b', 'c', 'd']);
+			const [root, lines] = [parseTreeStrict(text), new Lines(text)];
+			const box = readBox(text, root, lines);
+			const left = ['a', 'b', 'c', 'd'];
+			let count = 0;
 			for (const slot of [...box.slots].sort(() => random.below(3) - 1)) {
+				const at = left.indexOf(slot.name!);
 				removeSlot(box, slot);
-				left.delete(slot.name!);
+				left.splice(at, 1);
+				if (random.once(2)) {
+					// next to one of those that are still there, if any
+					const near = random.pick([undefined, ...box.slots.filter(({ name }) => left.includes(name!))]) || box.first;
+					const side = random.pick(['before', 'after'] as const);
+					const name = `new ${count++}`;
+					addSlots(box, { slot: near, side }, [newItem(name, 0)], readStyle(text, root, lines));
+					left.splice(near ? left.indexOf(near.name!) + (side === 'after' ? 1 : 0) : 0, 0, name);
+				}
 				const now = writeBox(box);
-				assert.deepStrictEqual(Object.keys(parseStrict(now)), [...left], now);
+				assert.deepStrictEqual(Object.keys(parseStrict(now)), left, now);
 				assert.deepStrictEqual(now.match(/\/\/ s\d/g), ['// s0', '// s1', '// s2', '// s3'], now);
 			}
 		}

@@ -145,8 +145,8 @@ suite('review: repeated values in an array', () => {
 			// without the lines of the new ones, it is the same text: but for the commas
 			const lines = (some: string) => some.split('\n').map(line => line.replace(',', ''));
 			const left = lines(result.text);
-			const places = lines(text).map(line => /^ {2}\d$/.test(line) ? -1 : left.indexOf(line)).filter(place => place >= 0);
-			assert.deepStrictEqual(places.length, lines(text).length, `${JSON.stringify(old)} -> ${JSON.stringify(next)}\n${result.text}`);
+			const places = lines(text).filter(line => line).map(line => left.indexOf(line));
+			assert.ok(places.every((place, i) => place >= 0 && (i === 0 || place > places[i - 1])), `${JSON.stringify(old)} -> ${JSON.stringify(next)}\n${result.text}`);
 			assert.deepStrictEqual(comments(result.text).map(([comment]) => comment).sort(), comments(text).map(([comment]) => comment).sort());
 			assert.deepStrictEqual(result.droppedComments, []);
 		}

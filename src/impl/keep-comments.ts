@@ -693,8 +693,11 @@ function longestGrowing(numbers: number[]): Set<number> {
 	return longest;
 }
 
-/** The longest list of equal elements in the same order: positions in the first one and in the second one. */
-function commonPart(old: string[], value: string[]): [number, number][] {
+/**
+ * The longest list of equal elements in the same order: positions in the first one and in the second one. Exported for
+ * the tests.
+ */
+export function commonPart(old: string[], value: string[]): [number, number][] {
 	const width = value.length + 1;
 	if ((old.length + 1) * width > 4e6) {
 		return []; // too many to compare each one with each other: they are taken as different
