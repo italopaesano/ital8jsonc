@@ -8,10 +8,8 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { suite, test } from 'node:test';
-import {
-	applyEdits, createScanner, EditedText, findNodeAtLocation, findNodeAtOffset, format, getLocation, getNodePath, getNodeValue, insertValue, JSONPath, modify,
-	parse, ParseError, parseStrict, parseTree, removeValue, renameKey, setValue, stripComments, SyntaxKind, visit
-} from '../main.js';
+import { EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
+import { applyEdits, createScanner, findNodeAtLocation, findNodeAtOffset, format, getLocation, getNodePath, getNodeValue, JSONPath, modify, parse, ParseError, parseTree, stripComments, SyntaxKind, visit } from '../main.js';
 import { keyStyles, pieces, Place, places, read } from './oracle.js';
 import { Random, rounds } from './random.js';
 

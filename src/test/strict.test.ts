@@ -6,7 +6,8 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { getNodeValue, JsoncSyntaxError, parse, ParseError, ParseOptions, parseStrict, parseTree, printParseErrorCode } from '../main.js';
+import { JsoncSyntaxError, parseStrict } from '../index.js';
+import { getNodeValue, parse, ParseError, ParseOptions, parseTree, printParseErrorCode } from '../main.js';
 import { Random, rounds } from './random.js';
 
 /** What parseStrict throws for a broken text. Fails, showing the value, when it returns one. */

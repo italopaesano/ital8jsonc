@@ -6,7 +6,8 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { applyEdits, createScanner, EditedText, format, InsertionOptions, insertValue, JSONPath, modify, Node, parseStrict, removeValue, setValue, SyntaxKind } from '../main.js';
+import { EditedText, InsertionOptions, insertValue, parseStrict, removeValue, setValue } from '../index.js';
+import { applyEdits, createScanner, format, JSONPath, modify, Node, SyntaxKind } from '../main.js';
 import { parseTreeStrict } from '../impl/strict.js';
 import { owners as readOwners } from './oracle.js';
 import { Random, rounds } from './random.js';

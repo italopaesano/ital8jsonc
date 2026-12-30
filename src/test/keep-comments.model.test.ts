@@ -6,7 +6,8 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { DroppedComment, EditedText, insertValue, JSONPath, parseStrict, removeValue, renameKey, setValue } from '../main.js';
+import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
+import { JSONPath } from '../main.js';
 import { Random, rounds } from './random.js';
 
 // A second, much simpler implementation of the four operations, to compare with.

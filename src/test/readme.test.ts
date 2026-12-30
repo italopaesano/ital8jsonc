@@ -9,14 +9,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { suite, test } from 'node:test';
 import * as vm from 'node:vm';
-import * as library from '../main.js';
+import * as library from '../index.js';
+import * as jsoncParser from '../main.js';
 
 // Runs the examples of the README, and compares what they give with what is written in the comments below them.
 
 suite('README', () => {
 
 	const readme = fs.readFileSync(path.resolve('README.md'), 'utf8').replace(/\r\n/g, '\n');
-	const context = vm.createContext({ ...library });
+	const context = vm.createContext({ ...jsoncParser, ...library });
 
 	/** The value of the last expression, or the error, as the README writes it. */
 	function run(code: string): string {
@@ -74,7 +75,7 @@ suite('README', () => {
 	});
 
 	test('the errors in the table are those that exist', () => {
-		const source = fs.readFileSync(path.resolve('src/main.ts'), 'utf8');
+		const source = fs.readFileSync(path.resolve('src/index.ts'), 'utf8');
 		const [, type] = /export type EditErrorCode = ([^;]*);/.exec(source)!;
 		const codes = [...type.matchAll(/'(\w+)'/g)].map(([, code]) => code);
 		const table = [...readme.matchAll(/^\| `(\w+)` \| `\w*Error` \|/gm)].map(([, code]) => code);
@@ -96,7 +97,7 @@ suite('README', () => {
 
 	test('the functions it names exist', () => {
 		for (const [, name] of readme.split('\nAPI\n---')[0].matchAll(/`(\w+)\(/g)) {
-			assert.strictEqual(typeof (library as Record<string, unknown>)[name], 'function', name);
+			assert.strictEqual(typeof ({ ...jsoncParser, ...library } as Record<string, unknown>)[name], 'function', name);
 		}
 	});
 });

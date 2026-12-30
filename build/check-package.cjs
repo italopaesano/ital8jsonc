@@ -49,28 +49,37 @@ try {
 	const files = fs.readdirSync(installed, { recursive: true })
 		.map(name => name.split(path.sep).join('/'))
 		.filter(name => fs.statSync(path.join(installed, name)).isFile());
-	const expected = /^(package\.json|README\.md|LICENSE\.md|CHANGELOG\.md|lib\/(esm|cjs)\/(main\.js|main\.d\.ts|impl\/[\w-]+\.js)|lib\/cjs\/package\.json)$/;
+	const expected = /^(package\.json|README\.md|LICENSE\.md|CHANGELOG\.md|lib\/(esm|cjs)\/((main|index)\.(js|d\.ts)|impl\/[\w-]+\.js)|(lib\/cjs|jsonc-parser)\/package\.json)$/;
 	const extra = files.filter(name => !expected.test(name));
 	check(extra.length === 0, `only the expected files are in the package\n  unexpected: ${extra.join(', ')}`);
 
-	const probe = 'parse: m.parse(\'{ "a": [1, 2], /* note */ }\', [], { allowTrailingComma: true }), names: Object.keys(m).filter(n => n !== \'default\' && n !== \'__esModule\').sort()';
-	const cjs = run('load.cjs', `const m = require('ital8jsonc'); console.log(JSON.stringify({ file: require.resolve('ital8jsonc'), ${probe} }));`, ['--no-experimental-require-module']);
-	const esm = run('load.mjs', `import * as m from 'ital8jsonc'; console.log(JSON.stringify({ file: import.meta.resolve('ital8jsonc'), ${probe} }));`);
-	for (const [how, loaded, folder] of [['require', cjs, 'cjs'], ['import', esm, 'esm']]) {
-		check(loaded.file.split(path.sep).join('/').endsWith(`/lib/${folder}/main.js`), `${how} loads lib/${folder}\n  loaded: ${loaded.file}`);
-		check(JSON.stringify(loaded.parse) === '{"a":[1,2]}', `${how} parses\n  result: ${JSON.stringify(loaded.parse)}`);
-	}
-	check(cjs.names.length > 0 && cjs.names.join() === esm.names.join(), `both export the same ${esm.names.length} names\n  require: ${cjs.names}\n  import:  ${esm.names}`);
+	// The two doors of the package: this library, and the functions of jsonc-parser. Some of the names are in one only.
+	const doors = [
+		{ name: 'ital8jsonc', file: 'index.js', call: 'm.setValue(\'{ "a": 1 /* note */ }\', ["a"], 2).text', gives: '{ "a": 2 /* note */ }', only: ['setValue', 'insertValue', 'removeValue', 'renameKey'] },
+		{ name: 'ital8jsonc/jsonc-parser', file: 'main.js', call: 'm.parse(\'{ "a": [1, 2], /* note */ }\', [], { allowTrailingComma: true })', gives: { a: [1, 2] }, only: ['modify', 'visit', 'createScanner'] }
+	];
+	doors.forEach(({ name, file, call, gives, only }, i) => {
+		const names = 'Object.keys(m).filter(n => n !== \'default\' && n !== \'__esModule\' && n !== \'module.exports\').sort()';
+		const cjs = run(`load${i}.cjs`, `const m = require('${name}'); console.log(JSON.stringify({ file: require.resolve('${name}'), gives: ${call}, names: ${names} }));`, ['--no-experimental-require-module']);
+		const esm = run(`load${i}.mjs`, `import * as m from '${name}'; console.log(JSON.stringify({ file: import.meta.resolve('${name}'), gives: ${call}, names: ${names} }));`);
+		for (const [how, loaded, folder] of [['require', cjs, 'cjs'], ['import', esm, 'esm']]) {
+			check(loaded.file.split(path.sep).join('/').endsWith(`/lib/${folder}/${file}`), `${name}: ${how} loads lib/${folder}/${file}\n  loaded: ${loaded.file}`);
+			check(JSON.stringify(loaded.gives) === JSON.stringify(gives), `${name}: ${how} works\n  result: ${JSON.stringify(loaded.gives)}`);
+		}
+		check(cjs.names.join() === esm.names.join(), `${name}: both export the same ${esm.names.length} names\n  require: ${cjs.names}\n  import:  ${esm.names}`);
+		const others = doors.filter(door => door.name !== name).flatMap(door => door.only);
+		check(only.every(n => esm.names.includes(n)) && !others.some(n => esm.names.includes(n)), `${name}: its own names, and not those of the other\n  names: ${esm.names}`);
+	});
 
 	const enums = ['SyntaxKind', 'ScanError', 'ParseErrorCode'];
-	const plain = run('enums.cjs', `const m = require('ital8jsonc'); console.log(JSON.stringify(${JSON.stringify(enums)}.map(name => typeof m[name])));`);
+	const plain = run('enums.cjs', `const m = require('ital8jsonc/jsonc-parser'); console.log(JSON.stringify(${JSON.stringify(enums)}.map(name => typeof m[name])));`);
 	check(plain.every(type => type === 'object'), `the enums are also there in JavaScript\n  found: ${plain}`);
 
 	const source = `
 import {
-	DroppedComment, EditedText, EditErrorCode, InsertionOptions, insertValue, JsoncEditError, JsoncSyntaxError, parse, ParseError, ParseErrorCode, parseStrict,
-	removeValue, renameKey, setValue, SyntaxKind
+	DroppedComment, EditedText, EditErrorCode, InsertionOptions, insertValue, JsoncEditError, JsoncSyntaxError, JSONPath, parseStrict, removeValue, renameKey, setValue
 } from 'ital8jsonc';
+import { findNodeAtLocation, parse, ParseError, ParseErrorCode, parseTree, SyntaxKind } from 'ital8jsonc/jsonc-parser';
 
 const path = ['a', 0] as const;
 const options: InsertionOptions = { before: 'b' };
@@ -82,6 +91,8 @@ const errors: ParseError[] = [];
 parse('{', errors, { allowUnquotedKeys: true });
 const isMissing: boolean = errors.some(({ error }) => error === ParseErrorCode.CloseBraceExpected);
 const kind: SyntaxKind = SyntaxKind.EOF;
+const place: JSONPath = edited.droppedComments[0]?.path ?? []; // the same type on both sides
+const node = findNodeAtLocation(parseTree('{}')!, place);
 try {
 	parseStrict('{');
 } catch (error) {
@@ -96,7 +107,7 @@ setValue('{}', ['a'], 1, { berfore: 'b' });
 setValue('{}', ['a'], 1, { before: 'b', after: 'b' });
 // @ts-expect-error a path is an array
 setValue('{}', 'a', 1);
-export { dropped, isMissing, kind, texts };
+export { dropped, isMissing, kind, node, texts };
 `;
 	const tsc = require.resolve('typescript/bin/tsc');
 	for (const [name, module, moduleResolution] of [

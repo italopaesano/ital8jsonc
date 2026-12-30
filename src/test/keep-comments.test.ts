@@ -6,7 +6,7 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../main.js';
+import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
 import { commonPart, edited } from '../impl/keep-comments.js';
 import { Lines, readBox, readStyle, writeBox } from '../impl/layout.js';
 import { addSlots, newItem, removeSlot } from '../impl/pieces.js';

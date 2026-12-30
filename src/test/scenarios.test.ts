@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { suite, test } from 'node:test';
-import { EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../main.js';
+import { EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
 
 // What a program really does to its configuration files: the start of ital8cms, its migrations, its admin panel. For each
 // one the expected result is written by hand, as the lines that go away and those that come.

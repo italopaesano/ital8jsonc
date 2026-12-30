@@ -8,9 +8,8 @@ import * as assert from 'node:assert';
 import { Buffer } from 'node:buffer';
 import * as process from 'node:process';
 import { suite, test } from 'node:test';
-import {
-	applyEdits, format, getLocation, insertValue, JsoncEditError, JSONPath, modify, parse, ParseOptions, parseStrict, parseTree, removeValue, renameKey, setValue, stripComments
-} from '../main.js';
+import { insertValue, JsoncEditError, parseStrict, removeValue, renameKey, setValue } from '../index.js';
+import { applyEdits, format, getLocation, JSONPath, modify, parse, ParseOptions, parseTree, stripComments } from '../main.js';
 import { owners, read } from './oracle.js';
 import { Random, rounds } from './random.js';
 

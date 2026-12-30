@@ -3,10 +3,20 @@
   "version": "0.1.0",
   "description": "Read and edit JSON with comments. A fork of Microsoft's jsonc-parser.",
   "type": "module",
-  "main": "./lib/cjs/main.js",
-  "types": "./lib/cjs/main.d.ts",
+  "main": "./lib/cjs/index.js",
+  "types": "./lib/cjs/index.d.ts",
   "exports": {
     ".": {
+      "import": {
+        "types": "./lib/esm/index.d.ts",
+        "default": "./lib/esm/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/index.d.ts",
+        "default": "./lib/cjs/index.js"
+      }
+    },
+    "./jsonc-parser": {
       "import": {
         "types": "./lib/esm/main.d.ts",
         "default": "./lib/esm/main.js"
@@ -23,6 +33,7 @@
     "!lib/**/test",
     "!lib/**/*.map",
     "!lib/*/impl/*.d.ts",
+    "jsonc-parser",
     "CHANGELOG.md"
   ],
   "keywords": [

@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 'use strict';
 
-import { EditErrorCode, JsoncEditError, Segment } from '../main.js';
+import { EditErrorCode, JsoncEditError } from '../index.js';
+import { Segment } from '../main.js';
 
 /** An error with a code, for the programs: the message is for the people, and can change. */
 export function editError(code: EditErrorCode, message: string): JsoncEditError {

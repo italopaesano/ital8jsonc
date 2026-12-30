@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 'use strict';
 
-import { DroppedComment, EditedText, InsertionOptions, Node, Segment } from '../main.js';
+import { DroppedComment, EditedText, InsertionOptions } from '../index.js';
+import { Node, Segment } from '../main.js';
 import { checkText, editError, show } from './errors.js';
 import { Box, commentsIn, countBreaks, Lines, readBox, readStyle, Slot, startsLine, Style, writeBox } from './layout.js';
 import { isIdentifier, setObjectProperty } from './parser.js';

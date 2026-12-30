@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 'use strict';
 
-import { JsoncSyntaxError, Node, ParseError, ParseOptions, printParseErrorCode, SyntaxKind } from '../main.js';
+import { JsoncSyntaxError } from '../index.js';
+import { Node, ParseError, ParseOptions, printParseErrorCode, SyntaxKind } from '../main.js';
 import { checkText } from './errors.js';
 import { parse, parseTree } from './parser.js';
 import { createScanner } from './scanner.js';
