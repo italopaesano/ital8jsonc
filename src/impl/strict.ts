@@ -10,7 +10,8 @@ import { checkText } from './errors.js';
 import { parse, parseTree } from './parser.js';
 import { createScanner } from './scanner.js';
 
-const ACCEPTED: ParseOptions = { allowTrailingComma: true, allowUnquotedKeys: true };
+/** What a text can have, besides JSON with comments. */
+export type Syntax = Readonly<Pick<ParseOptions, 'allowTrailingComma' | 'allowUnquotedKeys'>>;
 
 /**
  * How many objects and arrays can be one inside the other. The parser calls itself for each level: without a limit, a
@@ -23,27 +24,22 @@ export function bomLength(text: string): number {
 	return text.charCodeAt(0) === 0xFEFF ? 1 : 0;
 }
 
-export function parseStrict(text: string, options?: ParseOptions): any {
+/** The value of a text. A broken one has no value, not even in part. */
+export function readValue(text: string, syntax: Syntax): any {
 	checkText(text);
 	const bom = bomLength(text);
 	checkDepth(text, bom);
 	const errors: ParseError[] = [];
-	const accepted = { ...ACCEPTED };
-	for (const [name, value] of Object.entries(options || {})) {
-		if (value !== undefined) { // `{ allowTrailingComma: undefined }` is as if it was not there
-			accepted[name as keyof ParseOptions] = value;
-		}
-	}
-	const value = parse(text.substring(bom), errors, accepted);
+	const value = parse(text.substring(bom), errors, syntax);
 	throwFirst(errors, text, bom);
 	return value;
 }
 
 /** The syntax tree of a text without byte order mark. Every node of it is complete. */
-export function parseTreeStrict(text: string): Node {
+export function readTree(text: string, syntax: Syntax): Node {
 	checkDepth(text, 0);
 	const errors: ParseError[] = [];
-	const root = parseTree(text, errors, ACCEPTED);
+	const root = parseTree(text, errors, syntax);
 	throwFirst(errors, text, 0);
 	return root!;
 }

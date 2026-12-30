@@ -6,11 +6,12 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
+import { DroppedComment, EditedText } from '../index.js';
+import { insertValue, parse, removeValue, renameKey, setValue, EVERYTHING } from './extended.js';
 import { commonPart, edited } from '../impl/keep-comments.js';
 import { Lines, readBox, readStyle, writeBox } from '../impl/layout.js';
 import { addSlots, newItem, removeSlot } from '../impl/pieces.js';
-import { parseTreeStrict } from '../impl/strict.js';
+import { readTree } from '../impl/strict.js';
 import { Random, rounds } from './random.js';
 
 /** The lines of a text, without the indentation they have in this file. */
@@ -245,7 +246,7 @@ suite('the rules about comments', () => {
 	});
 
 	test('8. the new text is read again: if it does not say what was asked, nobody gets it', () => {
-		const wrong = (after: string) => () => edited('{ "a": 1 }', () => after, () => ({ a: 2 }));
+		const wrong = (after: string) => () => edited({}, '{ "a": 1 }', () => after, () => ({ a: 2 }));
 		assert.strictEqual(wrong('{ "a": 2 }')().text, '{ "a": 2 }');
 		assert.throws(wrong('{ "a": 3 }'), /This is a bug of ital8jsonc/);
 		assert.throws(wrong('{ "a": 2, "b": 1 }'), /This is a bug of ital8jsonc/);
@@ -472,7 +473,7 @@ suite('texts and values of any kind', () => {
 			const [key, value, other] = [word(), word(), word()];
 			const text = '{\n  "first": 1 // mine\n}';
 			const added = setValue(text, [key], value).text;
-			assert.strictEqual(Object.getOwnPropertyDescriptor(parseStrict(added), key)?.value, value, added);
+			assert.strictEqual(Object.getOwnPropertyDescriptor(parse(added), key)?.value, value, added);
 			assert.strictEqual(JSON.parse(added.replace(' // mine', ''))[key === '__proto__' ? 'first' : key], key === '__proto__' ? 1 : value);
 			if (key !== 'first' && other !== 'first' && other !== key) {
 				const renamed = renameKey(added, [key], other).text;
@@ -502,7 +503,7 @@ suite('texts and values of any kind', () => {
 
 	test('keys that JavaScript puts in another order stay where they are written', () => {
 		const text = '{\n  "b": 1,\n  "2": 2, // two\n  "a": 3,\n  "1": 4 // one\n}';
-		gives(setValue(text, [], { ...parseStrict(text), a: 5 }), text.replace('3', '5'));
+		gives(setValue(text, [], { ...parse(text), a: 5 }), text.replace('3', '5'));
 		gives(removeValue(text, ['2']), text.replace('  "2": 2, // two\n', ''));
 	});
 
@@ -510,7 +511,7 @@ suite('texts and values of any kind', () => {
 		const deep = (levels: number) => '['.repeat(levels) + ']'.repeat(levels);
 		const path = Array.from({ length: 501 }, () => 0);
 		assert.strictEqual(insertValue(deep(501), path, 1).text, '['.repeat(501) + '1' + ']'.repeat(501));
-		assert.throws(() => parseStrict(deep(100_000)), { name: 'SyntaxError', code: 'TooDeep' });
+		assert.throws(() => parse(deep(100_000)), { name: 'SyntaxError', code: 'TooDeep' });
 	});
 
 	test('long texts do not take long, however they are laid out', () => {
@@ -564,7 +565,7 @@ suite('keys that need care', () => {
 		test(JSON.stringify(name), () => {
 			const text = '{\n  "first": 1 // mine\n}';
 			const added = setValue(text, [name], { x: 1 }).text;
-			assert.deepStrictEqual(Object.getOwnPropertyDescriptor(parseStrict(added), name)?.value, { x: 1 });
+			assert.deepStrictEqual(Object.getOwnPropertyDescriptor(parse(added), name)?.value, { x: 1 });
 			const changed = setValue(added, [name, 'x'], 2).text;
 			const renamed = renameKey(changed, [name], 'second').text;
 			assert.strictEqual(renamed, '{\n  "first": 1, // mine\n  "second": {\n    "x": 2\n  }\n}');
@@ -682,7 +683,7 @@ suite('found by breaking the code on purpose', () => {
 		const text = '{\n  // s0\n\n  "a": 1, // a\n\n  // s1\n\n  "b": 2, "c": 3,\n\n  // s2\n\n  "d": 4 // d\n\n  // s3\n}';
 		for (let seed = 1; seed <= rounds(200); seed++) {
 			const random = new Random(seed * 1299689);
-			const [root, lines] = [parseTreeStrict(text), new Lines(text)];
+			const [root, lines] = [readTree(text, EVERYTHING), new Lines(text)];
 			const box = readBox(text, root, lines);
 			const left = ['a', 'b', 'c', 'd'];
 			let count = 0;
@@ -699,7 +700,7 @@ suite('found by breaking the code on purpose', () => {
 					left.splice(near ? left.indexOf(near.name!) + (side === 'after' ? 1 : 0) : 0, 0, name);
 				}
 				const now = writeBox(box);
-				assert.deepStrictEqual(Object.keys(parseStrict(now)), left, now);
+				assert.deepStrictEqual(Object.keys(parse(now)), left, now);
 				assert.deepStrictEqual(now.match(/\/\/ s\d/g), ['// s0', '// s1', '// s2', '// s3'], now);
 			}
 		}
@@ -722,7 +723,7 @@ suite('found by breaking the code on purpose', () => {
 			deep = i % 2 ? [deep] : { a: deep };
 		}
 		assert.throws(() => setValue('{}', ['a'], deep), { code: 'InvalidValue', message: /more than 1000 levels/ });
-		assert.ok(parseStrict(`[[], {}, ${'['.repeat(999)}${']'.repeat(999)}]`)); // more than 1000 brackets, but not more than 1000 levels
+		assert.ok(parse(`[[], {}, ${'['.repeat(999)}${']'.repeat(999)}]`)); // more than 1000 brackets, but not more than 1000 levels
 	});
 
 	test('a key written twice does not matter, if nobody changes it', () => {

@@ -6,9 +6,10 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { EditedText, InsertionOptions, insertValue, parseStrict, removeValue, setValue } from '../index.js';
+import { EditedText, InsertionOptions } from '../index.js';
 import { applyEdits, createScanner, format, JSONPath, modify, Node, SyntaxKind } from '../main.js';
-import { parseTreeStrict } from '../impl/strict.js';
+import { insertValue, parse, removeValue, setValue, EVERYTHING } from './extended.js';
+import { readTree } from '../impl/strict.js';
 import { owners as readOwners } from './oracle.js';
 import { Random, rounds } from './random.js';
 
@@ -64,7 +65,7 @@ suite('keeping comments in messy texts', () => {
 		for (let seed = 1; seed <= TEXTS; seed++) {
 			const random = new Random(seed * 15485863);
 			const text = new MessyText(random).value(0);
-			run(random, text, random.pick(containers(parseTreeStrict(text))));
+			run(random, text, random.pick(containers(readTree(text, EVERYTHING))));
 		}
 	}
 
@@ -124,7 +125,7 @@ suite('keeping comments in messy texts', () => {
 
 	test('modify gives the right value and loses no comment, formatted or not', () => {
 		eachText((random, text, { path }) => {
-			const holder = path.reduce<any>((value, segment) => value[segment], parseStrict(text));
+			const holder = path.reduce<any>((value, segment) => value[segment], parse(text));
 			const isArray = Array.isArray(holder);
 			const keys = Object.keys(holder);
 			const index = random.below(keys.length + 1);
@@ -137,7 +138,7 @@ suite('keeping comments in messy texts', () => {
 			const after = applyEdits(text, edits);
 			const what = `modify ${JSON.stringify([...path, segment])} ${isRemoval ? 'removed' : 'added'}\n${text}\n=>\n${after}`;
 
-			const expected = parseStrict(text);
+			const expected = parse(text);
 			const expectedHolder = path.reduce<any>((value, s) => value[s], expected);
 			if (!isArray && isRemoval) {
 				delete expectedHolder[segment];
@@ -146,7 +147,7 @@ suite('keeping comments in messy texts', () => {
 			} else {
 				expectedHolder[segment] = 9;
 			}
-			assert.deepStrictEqual(parseStrict(after), expected, what);
+			assert.deepStrictEqual(parse(after), expected, what);
 			const now = owners(after);
 			for (const [comment, owner] of owners(text)) {
 				const isGone = isRemoval && startsWith(JSON.parse(owner), [...path, segment]);
@@ -189,7 +190,7 @@ suite('keeping comments in messy texts', () => {
 				}
 				return Object.fromEntries(Object.entries(value).filter(() => !random.once(5)).map(([key, item]) => [key, change(item)]));
 			};
-			const old = parseStrict(text);
+			const old = parse(text);
 			const value = change(old);
 			let result: EditedText;
 			try {
@@ -198,7 +199,7 @@ suite('keeping comments in messy texts', () => {
 				throw new Error(`${(error as Error).message}\n${text}\n=> ${JSON.stringify(value)}`);
 			}
 			const explain = `${text}\n=> ${JSON.stringify(value)}\n${result.text}\n${JSON.stringify(result.droppedComments)}`;
-			assert.deepStrictEqual(parseStrict(result.text), value, explain);
+			assert.deepStrictEqual(parse(result.text), value, explain);
 
 			const now = owners(result.text);
 			const dropped = result.droppedComments.map(comment => /#\d+#/.exec(comment.text)![0]);

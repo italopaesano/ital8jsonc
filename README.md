@@ -29,7 +29,7 @@ setValue(text, ['debug'], true).text;
 What it adds to `jsonc-parser`:
 
  - [four functions that change a text and keep its comments](#changing-a-text), in objects and in arrays;
- - [`parseStrict`](#reading-a-text), which refuses a broken text instead of giving back a part of it;
+ - [`parse`](#reading-a-text), which refuses a broken text instead of giving back a part of it;
  - keys without quotes, as in JSON5: `{ port: 8080 }`;
  - it works with both `require` and `import` (`jsonc-parser` 4 is ESM-only).
 
@@ -65,19 +65,14 @@ Reading a text
 --------------
 
 ```js
-parseStrict('{ "requiresAuth": tru }');
-// SyntaxError: Value expected at line 1, column 19
-
 parse('{ "requiresAuth": tru }');
-// {}   <- the errors are in a list, that you have to remember to look at
+// SyntaxError: Invalid symbol at line 1, column 19
 ```
 
-`parseStrict(text, options?)` accepts comments, trailing commas, keys without quotes and a leading byte order mark. The
-error is a `SyntaxError` with `code`, `offset`, `line` and `column`. To accept less, use the options of `parse`:
-`{ allowTrailingComma: false, allowUnquotedKeys: false, disallowComments: true }` is plain JSON.
+`parse(text)` accepts JSON with comments, and a leading byte order mark. The error is a `SyntaxError` with `code`, `offset`,
+`line` and `column`.
 
-Objects and arrays can be up to 1000 levels, one inside the other. `parse` has no such limit: a text made on purpose can
-make it fill the stack.
+Objects and arrays can be up to 1000 levels, one inside the other.
 
 Changing a text
 ---------------
@@ -102,7 +97,7 @@ They do not touch any file. They give back an object:
 that:
 
 ```js
-const config = parseStrict(text);
+const config = parse(text);
 config.port = 9090;
 delete config.debug;
 setValue(text, [], config).text;   // the rest is as it was, comments included
@@ -162,7 +157,7 @@ for programs:
 | `IndexOutOfRange` | `RangeError` | It would leave a hole in the array |
 | `KeyExists` | `Error` | `insertValue` or `renameKey` would write a key that is already there |
 | `DuplicateKey` | `Error` | The key is written twice in the text: see rule 7 |
-| `TooDeep`, and [those of the parser](./src/main.ts) | `SyntaxError` | The text itself is wrong: the same error as `parseStrict` |
+| `TooDeep`, and [those of the parser](./src/main.ts) | `SyntaxError` | The text itself is wrong: the same error as `parse` |
 
 ```js
 setValue('{ "port": 8080 }', ['port', 'number'], 1);
@@ -226,7 +221,7 @@ also lays out the lines around the change: a comment between two values on one l
 
 `modify`, `format`, `getLocation` and `stripComments` accept keys without quotes. `parse`, `parseTree` and `visit` accept
 them only with the option `allowUnquotedKeys`. For all of these, a byte order mark is an error at the start of the text:
-only `parseStrict` and the four functions above know what it is.
+only the functions above know what it is.
 
 ### Scanner:
 ```typescript

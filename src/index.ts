@@ -4,25 +4,16 @@
  *--------------------------------------------------------------------------------------------*/
 'use strict';
 
-import * as keepComments from './impl/keep-comments.js';
-import * as strict from './impl/strict.js';
-import { JSONPath, ParseOptions, Segment } from './main.js';
+import { createJsonc } from './impl/jsonc.js';
+import { JSONPath, Segment } from './main.js';
 
 // The functions of this library. Those that come from Microsoft's jsonc-parser are in main.ts, and are published apart, as
-// `ital8jsonc/jsonc-parser`: two of them have the same name as one here, or can have it one day.
+// `ital8jsonc/jsonc-parser`: `parse` has the same name here, and does something else.
 
 export type { JSONPath, Segment } from './main.js';
 
 /**
- * Parses the given text and returns the object the JSON content represents. Unlike `parse` of jsonc-parser, it never returns
- * the value of a broken text: on the first error it throws a `SyntaxError` with the position, see {@linkcode JsoncSyntaxError}.
- *
- * It accepts comments, trailing commas, keys without quotes and a leading byte order mark. Use `options` to accept less.
- */
-export const parseStrict: (text: string, options?: ParseOptions) => any = strict.parseStrict;
-
-/**
- * What {@linkcode parseStrict} throws: a `SyntaxError` that says where the text is broken.
+ * What {@linkcode parse} throws: a `SyntaxError` that says where the text is broken.
  */
 export interface JsoncSyntaxError extends SyntaxError {
 	/** The error, with the name that `printParseErrorCode` of jsonc-parser gives to it, or `TooDeep` for more than 1000 levels. */
@@ -37,7 +28,7 @@ export interface JsoncSyntaxError extends SyntaxError {
 /**
  * What {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey} throw when they
  * refuse to do something. If the text is broken, they throw a {@linkcode JsoncSyntaxError} instead. If it is not a string,
- * {@linkcode parseStrict} throws one of these too.
+ * {@linkcode parse} throws one of these too.
  */
 export interface JsoncEditError extends Error {
 	code: EditErrorCode;
@@ -89,34 +80,64 @@ export interface DroppedComment {
 export type InsertionOptions = { before?: string; after?: undefined } | { after?: string; before?: undefined };
 
 /**
- * Sets a value and keeps the comments. Only what is different is written again: with a whole object or array as value,
- * the parts that do not change keep their comments and their layout.
- *
- * @param text JSON with comments. If it is broken, a `SyntaxError` is thrown as in {@linkcode parseStrict}.
- * @param path Keys and indexes, from the root. An empty path is the whole document. What does not exist is created;
- * for an array the index can be, at most, the one after the last element.
- * @param value Anything JSON can write. The order of the keys does not count: they stay where they are.
- * @param options Where to put the key, if it is new.
- * @throws A {@linkcode JsoncEditError} if it cannot be done.
+ * The functions of this library. The ones that are exported on their own accept JSON with comments, and nothing else.
  */
-export const setValue: (text: string, path: readonly Segment[], value: unknown, options?: InsertionOptions) => EditedText = keepComments.setValue;
+export interface Jsonc {
+	/**
+	 * Parses the given text and returns the object the JSON content represents. As `JSON.parse`, it never returns the value of
+	 * a broken text: on the first error it throws a `SyntaxError` with the position, see {@linkcode JsoncSyntaxError}.
+	 *
+	 * It accepts JSON, comments and a leading byte order mark.
+	 */
+	parse(text: string): any;
 
-/**
- * Inserts a value and keeps the comments. In an array, the last segment of the path is the index the new element will
- * have, or -1 to add it at the end. In an object it is a key that must not exist yet.
- */
-export const insertValue: (text: string, path: readonly Segment[], value: unknown, options?: InsertionOptions) => EditedText = keepComments.insertValue;
+	/**
+	 * Sets a value and keeps the comments. Only what is different is written again: with a whole object or array as value,
+	 * the parts that do not change keep their comments and their layout.
+	 *
+	 * @param text JSON with comments. If it is broken, a `SyntaxError` is thrown as in {@linkcode Jsonc.parse}.
+	 * @param path Keys and indexes, from the root. An empty path is the whole document. What does not exist is created;
+	 * for an array the index can be, at most, the one after the last element.
+	 * @param value Anything JSON can write. The order of the keys does not count: they stay where they are.
+	 * @param options Where to put the key, if it is new.
+	 * @throws A {@linkcode JsoncEditError} if it cannot be done.
+	 */
+	setValue(text: string, path: readonly Segment[], value: unknown, options?: InsertionOptions): EditedText;
 
-/**
- * Removes a key or an array element, together with its comments. If it does not exist, nothing changes.
- */
-export const removeValue: (text: string, path: readonly Segment[]) => EditedText = keepComments.removeValue;
+	/**
+	 * Inserts a value and keeps the comments. In an array, the last segment of the path is the index the new element will
+	 * have, or -1 to add it at the end. In an object it is a key that must not exist yet.
+	 */
+	insertValue(text: string, path: readonly Segment[], value: unknown, options?: InsertionOptions): EditedText;
 
-/**
- * Renames a key, which stays in its place with its value and its comments. If it does not exist, nothing changes. If the
- * object already has the new key, an error is thrown.
- *
- * @param path The path of the key with its old name.
- * @param newKey The new name.
- */
-export const renameKey: (text: string, path: readonly Segment[], newKey: string) => EditedText = keepComments.renameKey;
+	/**
+	 * Removes a key or an array element, together with its comments. If it does not exist, nothing changes.
+	 */
+	removeValue(text: string, path: readonly Segment[]): EditedText;
+
+	/**
+	 * Renames a key, which stays in its place with its value and its comments. If it does not exist, nothing changes. If the
+	 * object already has the new key, an error is thrown.
+	 *
+	 * @param path The path of the key with its old name.
+	 * @param newKey The new name.
+	 */
+	renameKey(text: string, path: readonly Segment[], newKey: string): EditedText;
+}
+
+const base = createJsonc({});
+
+/** See {@linkcode Jsonc.parse}. */
+export const parse: Jsonc['parse'] = base.parse;
+
+/** See {@linkcode Jsonc.setValue}. */
+export const setValue: Jsonc['setValue'] = base.setValue;
+
+/** See {@linkcode Jsonc.insertValue}. */
+export const insertValue: Jsonc['insertValue'] = base.insertValue;
+
+/** See {@linkcode Jsonc.removeValue}. */
+export const removeValue: Jsonc['removeValue'] = base.removeValue;
+
+/** See {@linkcode Jsonc.renameKey}. */
+export const renameKey: Jsonc['renameKey'] = base.renameKey;

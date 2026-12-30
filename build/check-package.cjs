@@ -77,9 +77,9 @@ try {
 
 	const source = `
 import {
-	DroppedComment, EditedText, EditErrorCode, InsertionOptions, insertValue, JsoncEditError, JsoncSyntaxError, JSONPath, parseStrict, removeValue, renameKey, setValue
+	DroppedComment, EditedText, EditErrorCode, InsertionOptions, insertValue, JsoncEditError, JsoncSyntaxError, JSONPath, parse, removeValue, renameKey, setValue
 } from 'ital8jsonc';
-import { findNodeAtLocation, parse, ParseError, ParseErrorCode, parseTree, SyntaxKind } from 'ital8jsonc/jsonc-parser';
+import { findNodeAtLocation, parse as parseTolerantly, ParseError, ParseErrorCode, parseTree, SyntaxKind } from 'ital8jsonc/jsonc-parser';
 
 const path = ['a', 0] as const;
 const options: InsertionOptions = { before: 'b' };
@@ -88,13 +88,13 @@ const texts: string[] = [edited.text, insertValue('{}', ['a'], 1, { after: 'b' }
 const dropped: DroppedComment[] = edited.droppedComments;
 
 const errors: ParseError[] = [];
-parse('{', errors, { allowUnquotedKeys: true });
+parseTolerantly('{', errors, { allowUnquotedKeys: true });
 const isMissing: boolean = errors.some(({ error }) => error === ParseErrorCode.CloseBraceExpected);
 const kind: SyntaxKind = SyntaxKind.EOF;
 const place: JSONPath = edited.droppedComments[0]?.path ?? []; // the same type on both sides
 const node = findNodeAtLocation(parseTree('{}')!, place);
 try {
-	parseStrict('{');
+	parse('{');
 } catch (error) {
 	const { line, column, code } = error as JsoncSyntaxError;
 	const editCode: EditErrorCode = (error as JsoncEditError).code;

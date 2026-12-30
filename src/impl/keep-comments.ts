@@ -10,7 +10,7 @@ import { checkText, editError, show } from './errors.js';
 import { Box, commentsIn, countBreaks, Lines, readBox, readStyle, Slot, startsLine, Style, writeBox } from './layout.js';
 import { isIdentifier, setObjectProperty } from './parser.js';
 import { addSlots, Item, movedItem, newItem, newSlot, Place, removeSlot } from './pieces.js';
-import { bomLength, MAX_DEPTH, parseStrict, parseTreeStrict } from './strict.js';
+import { bomLength, MAX_DEPTH, readTree, readValue, Syntax } from './strict.js';
 import { Comparison, depth, has, isObject, Plain, PlainObject, print, toPlain } from './values.js';
 
 // The functions that change a text and keep its comments.
@@ -28,8 +28,8 @@ class Change {
 	private knownStyle?: Style;
 	readonly lines: Lines;
 
-	constructor(readonly text: string, readonly before: Plain) {
-		this.root = parseTreeStrict(text);
+	constructor(readonly text: string, readonly before: Plain, syntax: Syntax) {
+		this.root = readTree(text, syntax);
 		this.lines = new Lines(text);
 	}
 	get style(): Style {
@@ -74,12 +74,12 @@ class Change {
 
 // ---- The four operations -------------------------------------------------------------------
 
-export function setValue(text: string, path: Path, value: unknown, options?: InsertionOptions): EditedText {
+export function setValue(syntax: Syntax, text: string, path: Path, value: unknown, options?: InsertionOptions): EditedText {
 	checkPath(path, true);
 	checkOptions(options);
 	const plain = toPlain(value);
 	checkDepth(path, plain);
-	return edited(text, change => {
+	return edited(syntax, text, change => {
 		let node = change.root;
 		for (let i = 0; i < path.length; i++) {
 			const item = childAt(node, path[i]);
@@ -103,7 +103,7 @@ export function setValue(text: string, path: Path, value: unknown, options?: Ins
 	});
 }
 
-export function insertValue(text: string, path: Path, value: unknown, options?: InsertionOptions): EditedText {
+export function insertValue(syntax: Syntax, text: string, path: Path, value: unknown, options?: InsertionOptions): EditedText {
 	const atEnd = Array.isArray(path) && lastOf(path) === -1;
 	checkPath(atEnd ? [...path.slice(0, -1), 0] : path);
 	checkOptions(options);
@@ -111,7 +111,7 @@ export function insertValue(text: string, path: Path, value: unknown, options?: 
 	checkDepth(path, plain);
 	const holderPath = path.slice(0, -1);
 	const last = lastOf(path);
-	return edited(text, change => {
+	return edited(syntax, text, change => {
 		const holder = nodeAt(change.root, holderPath);
 		if (!holder) {
 			throw editError('PathNotFound', `${show(holderPath)} does not exist: nothing can be inserted in it`);
@@ -131,9 +131,9 @@ export function insertValue(text: string, path: Path, value: unknown, options?: 
 	});
 }
 
-export function removeValue(text: string, path: Path): EditedText {
+export function removeValue(syntax: Syntax, text: string, path: Path): EditedText {
 	checkPath(path);
-	return edited(text, change => {
+	return edited(syntax, text, change => {
 		const holder = nodeAt(change.root, path.slice(0, -1));
 		const item = holder && childAt(holder, lastOf(path));
 		if (!holder || !item) {
@@ -153,7 +153,7 @@ export function removeValue(text: string, path: Path): EditedText {
 	});
 }
 
-export function renameKey(text: string, path: Path, newKey: string): EditedText {
+export function renameKey(syntax: Syntax, text: string, path: Path, newKey: string): EditedText {
 	checkPath(path);
 	const oldKey = lastOf(path);
 	if (typeof oldKey !== 'string') {
@@ -163,7 +163,7 @@ export function renameKey(text: string, path: Path, newKey: string): EditedText 
 		throw editError('InvalidValue', `The new name of a key must be a string, not ${typeof newKey}`);
 	}
 	const holderPath = path.slice(0, -1);
-	return edited(text, change => {
+	return edited(syntax, text, change => {
 		const holder = nodeAt(change.root, holderPath);
 		const property = holder && childAt(holder, oldKey);
 		if (!holder || !property || newKey === oldKey) {
@@ -189,19 +189,19 @@ export function renameKey(text: string, path: Path, newKey: string): EditedText 
  * @param run Gives the new text, or the same one if there is nothing to change.
  * @param expected Turns the value of the text into the one it must have after the change.
  */
-export function edited(text: string, run: (change: Change) => string, expected: (before: Plain) => Plain): EditedText {
+export function edited(syntax: Syntax, text: string, run: (change: Change) => string, expected: (before: Plain) => Plain): EditedText {
 	checkText(text);
 	const bom = bomLength(text);
 	const body = text.substring(bom);
-	const before: Plain = parseStrict(body);
-	const change = new Change(body, before);
+	const before: Plain = readValue(body, syntax);
+	const change = new Change(body, before, syntax);
 	const after = run(change);
 	if (after === body) {
 		return { text, changed: false, droppedComments: [] };
 	}
 	let value: Plain | undefined;
 	try {
-		value = parseStrict(after);
+		value = readValue(after, syntax);
 	} catch {
 		// not even readable: reported below
 	}

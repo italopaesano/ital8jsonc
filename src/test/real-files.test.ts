@@ -8,8 +8,9 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { suite, test } from 'node:test';
-import { EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
-import { applyEdits, createScanner, findNodeAtLocation, findNodeAtOffset, format, getLocation, getNodePath, getNodeValue, JSONPath, modify, parse, ParseError, parseTree, stripComments, SyntaxKind, visit } from '../main.js';
+import { EditedText } from '../index.js';
+import { applyEdits, createScanner, findNodeAtLocation, findNodeAtOffset, format, getLocation, getNodePath, getNodeValue, JSONPath, modify, parse as parseTolerantly, ParseError, parseTree, stripComments, SyntaxKind, visit } from '../main.js';
+import { insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
 import { keyStyles, pieces, Place, places, read } from './oracle.js';
 import { Random, rounds } from './random.js';
 
@@ -106,10 +107,10 @@ for (const file of FILES) {
 		const show = (place: Place) => JSON.stringify(place.path);
 
 		test('is read in the same way by a reader that has nothing in common', () => {
-			assert.deepStrictEqual(parseStrict(text), read(text));
-			assert.deepStrictEqual(parseStrict('\ufeff' + text), read(text));
-			assert.deepStrictEqual(parseStrict(text.replace(/\r?\n/g, '\r\n')), read(text));
-			assert.deepStrictEqual(parseStrict(text.replace(/\r?\n/g, '\r')), read(text));
+			assert.deepStrictEqual(parse(text), read(text));
+			assert.deepStrictEqual(parse('\ufeff' + text), read(text));
+			assert.deepStrictEqual(parse(text.replace(/\r?\n/g, '\r\n')), read(text));
+			assert.deepStrictEqual(parse(text.replace(/\r?\n/g, '\r')), read(text));
 		});
 
 		test('the functions of jsonc-parser agree with each other', () => {
@@ -343,7 +344,7 @@ for (const file of FILES) {
 				const broken = random.once(6) ? text.substring(0, where) : text.substring(0, where) + random.pick(['', ...junk]) + text.substring(where + random.below(3));
 				const expected = outcome(read, broken);
 				const near = () => JSON.stringify(broken.substring(where - 40, where + 40));
-				assert.deepStrictEqual(outcome(parseStrict, broken), expected, `at ${where}: ${near()}`);
+				assert.deepStrictEqual(outcome(parse, broken), expected, `at ${where}: ${near()}`);
 				refused += expected === 'refused' ? 1 : 0;
 
 				// who changes a broken text gets an error, and who only looks at it gets what there is
@@ -352,7 +353,7 @@ for (const file of FILES) {
 					assert.throws(() => removeValue(broken, place.path), SyntaxError, near());
 					assert.throws(() => setValue(broken, place.path, 1), SyntaxError, near());
 				}
-				parse(broken);
+				parseTolerantly(broken);
 				stripComments(broken);
 				getLocation(broken, where);
 				applyEdits(broken, format(broken, undefined, { tabSize: 2, insertSpaces: true }));

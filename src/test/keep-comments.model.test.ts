@@ -6,8 +6,9 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { DroppedComment, EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../index.js';
+import { DroppedComment, EditedText } from '../index.js';
 import { JSONPath } from '../main.js';
+import { insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
 import { Random, rounds } from './random.js';
 
 // A second, much simpler implementation of the four operations, to compare with.
@@ -266,7 +267,7 @@ function setChild(container: Container, child: Child, value: unknown, path: JSON
 }
 
 function plainOf(value: Value): unknown {
-	return parseStrict(writeValue(value, '', { eol: '\n', unit: ' ', trailingComma: false, compact: false, bareKeys: false, commaFirst: false }));
+	return parse(writeValue(value, '', { eol: '\n', unit: ' ', trailingComma: false, compact: false, bareKeys: false, commaFirst: false }));
 }
 
 /** A new value next to others: on one line if the nearest of the same kind is, and is at least as deep. */
@@ -420,7 +421,7 @@ suite('keeping comments, compared with a model', () => {
 				}
 				return Object.fromEntries(entries);
 			};
-			const plain = change(parseStrict(text));
+			const plain = change(parse(text));
 			const dropped: DroppedComment[] = [];
 			setObject(document, plain, true, [], dropped);
 			compare(`setValue [] ${JSON.stringify(plain)}`, text, () => setValue(text, [], plain), document, maker.style, dropped);
