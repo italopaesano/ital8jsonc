@@ -1,5 +1,23 @@
 # ital8jsonc
 
+0.2.0, not released yet
+=================
+The main door is now strict, and has only the functions of this library. What to change, coming from 0.1:
+
+| 0.1 | 0.2 |
+|---|---|
+| `parseStrict(text)` | `extend('trailingComma', 'unquotedKeys').parse(text)` reads the same texts; `parse(text)` reads JSON with comments only |
+| `setValue`, `insertValue`, `removeValue`, `renameKey` | the same names. They refuse trailing commas and keys without quotes, unless they come from `extend` |
+| `parse(text, errors)`, `modify`, `format`, `visit` and all the others of `jsonc-parser` | the same names, from `ital8jsonc/jsonc-parser` |
+
+- `parse` replaces `parseStrict`. It accepts JSON and comments, as the specification at jsonc.org says, and has no options.
+  Called as the one of `jsonc-parser`, with a list of errors, it says where that one is.
+- new function `extend`: the same functions, for texts that can also have a comma after the last value (`trailingComma`) or
+  keys without quotes (`unquotedKeys`). It gives a copy, and changes nobody else.
+- when a text is refused only because it needs an extension, the error says which one.
+- the same mistake has the same name in the errors, whatever the extensions are.
+- new error code `UnknownExtension`, new types `Jsonc` and `ExtensionName`.
+
 0.1.0 2026-12-29
 =================
 - first version of the fork, from `jsonc-parser` at commit `edc18ef` (after `4.0.0-next.2`).

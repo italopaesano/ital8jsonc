@@ -26,30 +26,15 @@ setValue(text, ['debug'], true).text;
 // }
 ```
 
-What it adds to `jsonc-parser`:
+What it does:
 
- - [four functions that change a text and keep its comments](#changing-a-text), in objects and in arrays;
- - [`parse`](#reading-a-text), which refuses a broken text instead of giving back a part of it;
- - keys without quotes, as in JSON5: `{ port: 8080 }`;
- - it works with both `require` and `import` (`jsonc-parser` 4 is ESM-only).
-
-All the functions of `jsonc-parser` are here too, with the same names. It has the fixes made after `4.0.0-next.2`: a
-`__proto__` key in the text is a key like any other, and no longer changes the prototype of the object you get.
+ - it [reads](#reading-a-text) JSON with comments, as the [specification](https://jsonc.org) says. A broken text is refused,
+   and never read in part;
+ - it [changes a text and keeps its comments](#changing-a-text), in objects and in arrays;
+ - it accepts [something more](#more-than-json-with-comments), as a comma after the last value, only if you ask for it;
+ - it has [all the functions of `jsonc-parser`](#the-functions-of-jsonc-parser), with the same names, in a door of their own.
 
 This project is not affiliated with Microsoft, nor endorsed by it.
-
-Why?
-----
-JSONC is JSON with JavaScript style comments. This node module provides a scanner and fault tolerant parser that can process JSONC but is also useful for standard JSON.
- - the *scanner* tokenizes the input string into tokens and token offsets
- - the *visit* function implements a 'SAX' style parser with callbacks for the encountered properties and values.
- - the *parseTree* function computes a hierarchical DOM with offsets representing the encountered properties and values.
- - the *parse* function evaluates the JavaScript object represented by JSON string in a fault tolerant fashion.
- - the *getLocation* API returns a location object that describes the property or value located at a given offset in a JSON document.
- - the *findNodeAtLocation* API finds the node at a given location path in a JSON DOM.
- - the *format* API computes edits to format a JSON document.
- - the *modify* API computes edits to insert, remove or replace a property or value in a JSON document.
- - the *applyEdits* API applies edits to a document.
 
 Usage
 -----
@@ -69,10 +54,42 @@ parse('{ "requiresAuth": tru }');
 // SyntaxError: Value expected at line 1, column 19
 ```
 
-`parse(text)` accepts JSON with comments, and a leading byte order mark. The error is a `SyntaxError` with `code`, `offset`,
-`line` and `column`.
+`parse(text)` accepts JSON, comments (`//` and `/* */`) and a leading byte order mark. As `JSON.parse`, it gives a value or it
+throws: the error is a `SyntaxError` with `code`, `offset`, `line` and `column`.
 
-Objects and arrays can be up to 1000 levels, one inside the other.
+A `__proto__` key in the text is a key like any other: it does not change the prototype of the object you get. Objects and
+arrays can be up to 1000 levels, one inside the other.
+
+More than JSON with comments
+----------------------------
+
+```js
+parse('{ "port": 8080, }');
+// SyntaxError: Property name expected at line 1, column 17. To accept it, add the extension "trailingComma"
+```
+
+`extend` gives you the same functions, for a wider syntax:
+
+```js
+import { extend } from 'ital8jsonc';
+
+const jsonc = extend('trailingComma', 'unquotedKeys');
+
+jsonc.parse('{ port: 8080, }');
+// {"port":8080}
+
+jsonc.setValue('{ port: 8080, }', ['host'], 'localhost').text;
+// { port: 8080, host: "localhost", }
+```
+
+| Extension | What it accepts |
+|---|---|
+| `trailingComma` | A comma after the last value: `[1, 2,]`. The files of VS Code and TypeScript often have it |
+| `unquotedKeys` | Keys without quotes, when they are JavaScript identifiers: `{ port: 8080 }`, but not `{ content-type: 1 }` |
+
+It is a copy: `parse` and the others stay as strict as they were, for you and for any other package that uses this one. To
+accept something is not to write it: what you add is written as the rest of the text, and a file that has no trailing commas
+does not get them.
 
 Changing a text
 ---------------
@@ -193,6 +210,27 @@ setValue('{ "port": 8080 }', ['port', 'number'], 1);
  9. New text is written as the rest: line breaks, indentation, last comma, commas at the start of the line, quotes around
     the keys.
 
+The functions of jsonc-parser
+-----------------------------
+
+```js
+import { modify, visit } from 'ital8jsonc/jsonc-parser';
+```
+
+If you use `jsonc-parser`, this is the only thing to change. They have the fixes made after its version `4.0.0-next.2`, and
+[some more](./CHANGELOG.md); and they work with both `require` and `import` (`jsonc-parser` 4 is ESM-only).
+
+`parse` is in both doors, and it is not the same. Here it is the one of Microsoft, that goes on when there is an error: it
+gives back what it could read, and the errors are in a list that you have to remember to look at.
+
+```js
+import { parse as parseTolerantly } from 'ital8jsonc/jsonc-parser';
+
+const errors = [];
+parseTolerantly('{ "port": 8080, "requiresAuth": tru }', errors);
+// {"port":8080}
+```
+
 Compared with jsonc-parser
 --------------------------
 
@@ -207,13 +245,21 @@ object and array, with `modify` and the same options:
 | Values added | 204 | 204 | 204 |
 | … the comment of the last value goes to the new one | 17 | 17 | 0 |
 
-`jsonc-parser` is still what you want to read and format JSON with comments, and to work on it in an editor: here it is, with
-the same names. It never promised to know whose a comment is.
+`jsonc-parser` never promised to know whose a comment is. It is still what you want to format JSON with comments, and to work
+on it in an editor.
 
-API
----
+API of ital8jsonc/jsonc-parser
+------------------------------
 
-These are the functions that come from `jsonc-parser`.
+ - the *scanner* tokenizes the input string into tokens and token offsets
+ - the *visit* function implements a 'SAX' style parser with callbacks for the encountered properties and values.
+ - the *parseTree* function computes a hierarchical DOM with offsets representing the encountered properties and values.
+ - the *parse* function evaluates the JavaScript object represented by JSON string in a fault tolerant fashion.
+ - the *getLocation* API returns a location object that describes the property or value located at a given offset in a JSON document.
+ - the *findNodeAtLocation* API finds the node at a given location path in a JSON DOM.
+ - the *format* API computes edits to format a JSON document.
+ - the *modify* API computes edits to insert, remove or replace a property or value in a JSON document.
+ - the *applyEdits* API applies edits to a document.
 
 `modify` follows the same rules about comments when it adds or removes something. It has two habits of its own: an object
 that becomes empty stays on two lines, and removing the last value also removes the last comma. When it *changes* an object
@@ -577,7 +623,11 @@ property that must hold for any text:
 
  - the four functions are compared with a second, simpler implementation, that writes the whole document again;
  - every key of some [real configuration files](./src/test/files) is changed, renamed, removed and put back;
- - what is read is compared with `JSON.parse` and with another reader, on good texts and on broken ones.
+ - what is read is compared with `JSON.parse` and with another reader, on good texts and on broken ones;
+ - all of this with every combination of the extensions: who accepts a text must give the same answer.
+
+[JSONTestSuite](https://github.com/nst/JSONTestSuite) is there too: 283 texts that a JSON parser must accept, or must refuse.
+The only three that go the other way have comments.
 
 The random cases are the same at every run. To try many more of them: `TEST_ROUNDS=20 npm test`.
 
