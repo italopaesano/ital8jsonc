@@ -66,7 +66,7 @@ Reading a text
 
 ```js
 parse('{ "requiresAuth": tru }');
-// SyntaxError: Invalid symbol at line 1, column 19
+// SyntaxError: Value expected at line 1, column 19
 ```
 
 `parse(text)` accepts JSON with comments, and a leading byte order mark. The error is a `SyntaxError` with `code`, `offset`,
@@ -157,6 +157,7 @@ for programs:
 | `IndexOutOfRange` | `RangeError` | It would leave a hole in the array |
 | `KeyExists` | `Error` | `insertValue` or `renameKey` would write a key that is already there |
 | `DuplicateKey` | `Error` | The key is written twice in the text: see rule 7 |
+| `UnknownExtension` | `TypeError` | `extend` does not know that name |
 | `TooDeep`, and [those of the parser](./src/main.ts) | `SyntaxError` | The text itself is wrong: the same error as `parse` |
 
 ```js

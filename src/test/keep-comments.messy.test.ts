@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
 import { EditedText, InsertionOptions } from '../index.js';
 import { applyEdits, createScanner, format, JSONPath, modify, Node, SyntaxKind } from '../main.js';
-import { insertValue, parse, removeValue, setValue, EVERYTHING } from './extended.js';
+import { insertValue, parse, removeValue, setValue, EVERYTHING, checkCount } from './extended.js';
 import { readTree } from '../impl/strict.js';
 import { owners as readOwners } from './oracle.js';
 import { Random, rounds } from './random.js';
@@ -19,6 +19,9 @@ import { Random, rounds } from './random.js';
 
 class MessyText {
 	private comments = 0;
+	/** What the text has, besides JSON with comments. Half of them have it, and half do not. */
+	private readonly bareKeys = this.random.once(2);
+	private readonly lastComma = this.random.once(2);
 	constructor(private random: Random) { }
 
 	space(): string {
@@ -40,8 +43,8 @@ class MessyText {
 		}
 		const isArray = kind === 1 && depth > 0;
 		const keys = random.pick([['a'], ['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd'], []]);
-		const items = keys.map(key => this.space() + (isArray ? '' : random.pick([key, `"${key}"`]) + this.space() + ':' + this.space()) + this.value(depth + 1) + this.space());
-		const end = items.length > 0 && random.once(3) ? ',' + this.space() : items.length === 0 ? this.space() : '';
+		const items = keys.map(key => this.space() + (isArray ? '' : (this.bareKeys ? random.pick([key, `"${key}"`]) : `"${key}"`) + this.space() + ':' + this.space()) + this.value(depth + 1) + this.space());
+		const end = items.length > 0 && this.lastComma && random.once(2) ? ',' + this.space() : items.length === 0 ? this.space() : '';
 		return (isArray ? '[' : '{') + items.join(',') + end + (isArray ? ']' : '}');
 	}
 }
@@ -229,3 +232,8 @@ function sameAt(old: any, value: any, path: JSONPath): boolean {
 	}
 	return true;
 }
+
+suite('the extensions, in all of these', () => {
+
+	test('there was enough to compare', () => checkCount(2000));
+});

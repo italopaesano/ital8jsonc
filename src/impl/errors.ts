@@ -9,7 +9,7 @@ import { Segment } from '../main.js';
 
 /** An error with a code, for the programs: the message is for the people, and can change. */
 export function editError(code: EditErrorCode, message: string): JsoncEditError {
-	const Type = code === 'IndexOutOfRange' ? RangeError : code.startsWith('Invalid') ? TypeError : Error;
+	const Type = code === 'IndexOutOfRange' ? RangeError : code.startsWith('Invalid') || code === 'UnknownExtension' ? TypeError : Error;
 	return Object.assign(new Type(message), { code });
 }
 
@@ -20,6 +20,12 @@ export function checkText(text: unknown): void {
 		const hint = ArrayBuffer.isView(text) ? ': a file must be read with its encoding, "utf8"' : '';
 		throw editError('InvalidText', `The text must be a string, not ${type}${hint}`);
 	}
+}
+
+/** `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
+export function listOf(names: readonly string[]): string {
+	const quoted = names.map(name => JSON.stringify(name));
+	return quoted.length < 2 ? quoted.join() : `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
 }
 
 export function show(path: readonly Segment[]): string {

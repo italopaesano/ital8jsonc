@@ -33,6 +33,7 @@
     "!lib/**/test",
     "!lib/**/*.map",
     "!lib/*/impl/*.d.ts",
+    "!lib/*/extensions/*.d.ts",
     "jsonc-parser",
     "CHANGELOG.md"
   ],

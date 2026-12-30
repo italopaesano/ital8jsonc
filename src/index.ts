@@ -41,10 +41,11 @@ export interface JsoncEditError extends Error {
  * - `IndexOutOfRange` (a `RangeError`): the array would have a hole.
  * - `KeyExists`: the object already has a key with that name.
  * - `DuplicateKey`: the key is written more than once in the same object.
+ * - `UnknownExtension` (a `TypeError`): there is no extension with the name given to {@linkcode extend}.
  * - `InternalError`: a bug of this package. The text has not been changed.
  */
 export type EditErrorCode = 'InvalidText' | 'InvalidPath' | 'InvalidValue' | 'InvalidOptions' | 'PathNotFound' | 'NotAContainer' | 'IndexOutOfRange'
-	| 'KeyExists' | 'DuplicateKey' | 'InternalError';
+	| 'KeyExists' | 'DuplicateKey' | 'UnknownExtension' | 'InternalError';
 
 /**
  * The result of {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey}.
@@ -87,7 +88,8 @@ export interface Jsonc {
 	 * Parses the given text and returns the object the JSON content represents. As `JSON.parse`, it never returns the value of
 	 * a broken text: on the first error it throws a `SyntaxError` with the position, see {@linkcode JsoncSyntaxError}.
 	 *
-	 * It accepts JSON, comments and a leading byte order mark.
+	 * It accepts JSON, comments and a leading byte order mark. If a text is refused only because it needs an extension, the
+	 * error says which one: see {@linkcode extend}.
 	 */
 	parse(text: string): any;
 
@@ -125,19 +127,38 @@ export interface Jsonc {
 	renameKey(text: string, path: readonly Segment[], newKey: string): EditedText;
 }
 
-const base = createJsonc({});
+/**
+ * What can be added to JSON with comments:
+ * - `trailingComma`: a comma after the last value, `[1, 2,]`.
+ * - `unquotedKeys`: keys without quotes, when they are JavaScript identifiers, `{ port: 8080 }`.
+ */
+export type ExtensionName = 'trailingComma' | 'unquotedKeys';
 
-/** See {@linkcode Jsonc.parse}. */
+/**
+ * The same functions, for texts that can have something more than JSON with comments. Those of the package, and those that
+ * others have extended, do not change.
+ *
+ * What is written follows the text: a file that has no trailing commas does not get them.
+ *
+ * @throws A {@linkcode JsoncEditError} with the code `UnknownExtension` if there is no extension with that name.
+ */
+export function extend(...names: ExtensionName[]): Jsonc {
+	return createJsonc(names);
+}
+
+const base = createJsonc([]);
+
+/** The value of a text, that is JSON with comments. A broken text has none: it throws. See {@linkcode Jsonc.parse}. */
 export const parse: Jsonc['parse'] = base.parse;
 
-/** See {@linkcode Jsonc.setValue}. */
+/** Changes a value, or adds it if it does not exist, and keeps the comments. See {@linkcode Jsonc.setValue}. */
 export const setValue: Jsonc['setValue'] = base.setValue;
 
-/** See {@linkcode Jsonc.insertValue}. */
+/** Adds a value, in a position of an array or as a new key of an object, and keeps the comments. See {@linkcode Jsonc.insertValue}. */
 export const insertValue: Jsonc['insertValue'] = base.insertValue;
 
-/** See {@linkcode Jsonc.removeValue}. */
+/** Removes a key or an element, with its comments. See {@linkcode Jsonc.removeValue}. */
 export const removeValue: Jsonc['removeValue'] = base.removeValue;
 
-/** See {@linkcode Jsonc.renameKey}. */
+/** Renames a key, that stays in its place. See {@linkcode Jsonc.renameKey}. */
 export const renameKey: Jsonc['renameKey'] = base.renameKey;

@@ -246,7 +246,7 @@ suite('the rules about comments', () => {
 	});
 
 	test('8. the new text is read again: if it does not say what was asked, nobody gets it', () => {
-		const wrong = (after: string) => () => edited({}, '{ "a": 1 }', () => after, () => ({ a: 2 }));
+		const wrong = (after: string) => () => edited([], '{ "a": 1 }', () => after, () => ({ a: 2 }));
 		assert.strictEqual(wrong('{ "a": 2 }')().text, '{ "a": 2 }');
 		assert.throws(wrong('{ "a": 3 }'), /This is a bug of ital8jsonc/);
 		assert.throws(wrong('{ "a": 2, "b": 1 }'), /This is a bug of ital8jsonc/);

@@ -10,7 +10,7 @@ import * as process from 'node:process';
 import { suite, test } from 'node:test';
 import { JsoncEditError } from '../index.js';
 import { applyEdits, format, getLocation, JSONPath, modify, parse as parseTolerantly, parseTree, stripComments } from '../main.js';
-import { insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
+import { all, insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
 import { owners, read } from './oracle.js';
 import { Random, rounds } from './random.js';
 
@@ -200,6 +200,9 @@ suite('review: repeated values in an array', () => {
 });
 
 suite('review: many changes at a time, and texts made on purpose', () => {
+
+	// One set of functions, and not four of them compared: here the time matters.
+	const { parse, setValue, insertValue, removeValue } = all;
 
 	// How the values are separated. On one line, each one is far from the start of its line.
 	const layouts: [string, string, string, string][] = [

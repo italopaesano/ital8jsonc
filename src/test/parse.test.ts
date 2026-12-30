@@ -41,10 +41,10 @@ suite('parse', () => {
 			['{ true: 1 }', 'PropertyNameExpected', 3],
 			['{ \'a\': 1 }', 'InvalidSymbol', 3],
 			['{ "a": 1 } # x', 'InvalidSymbol', 12],
-			['{ "a": 0xff }', 'InvalidSymbol', 9],
+			['{ "a": 0xff }', 'CommaExpected', 9],
 			['{ "a": +1 }', 'InvalidSymbol', 8],
 			['{ "a": .5 }', 'InvalidSymbol', 8],
-			['{ "a": NaN }', 'InvalidSymbol', 8],
+			['{ "a": NaN }', 'ValueExpected', 8],
 			['{ "a": "x\\\ny" }', 'InvalidEscapeCharacter', 8],
 		];
 		for (const [text, code, column] of cases) {
@@ -59,8 +59,8 @@ suite('parse', () => {
 		assert.deepStrictEqual(parseTolerantly(text), { rule: { roles: [0] } });
 
 		const error = errorOf(text);
-		assert.strictEqual(error.message, 'Invalid symbol at line 3, column 21');
-		assert.deepStrictEqual([error.code, error.offset, error.line, error.column], ['InvalidSymbol', text.indexOf('tru,'), 3, 21]);
+		assert.strictEqual(error.message, 'Value expected at line 3, column 21');
+		assert.deepStrictEqual([error.code, error.offset, error.line, error.column], ['ValueExpected', text.indexOf('tru,'), 3, 21]);
 	});
 
 	test('broken texts', () => {

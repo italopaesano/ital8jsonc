@@ -49,13 +49,13 @@ try {
 	const files = fs.readdirSync(installed, { recursive: true })
 		.map(name => name.split(path.sep).join('/'))
 		.filter(name => fs.statSync(path.join(installed, name)).isFile());
-	const expected = /^(package\.json|README\.md|LICENSE\.md|CHANGELOG\.md|lib\/(esm|cjs)\/((main|index)\.(js|d\.ts)|impl\/[\w-]+\.js)|(lib\/cjs|jsonc-parser)\/package\.json)$/;
+	const expected = /^(package\.json|README\.md|LICENSE\.md|CHANGELOG\.md|lib\/(esm|cjs)\/((main|index)\.(js|d\.ts)|(impl|extensions)\/[\w-]+\.js)|(lib\/cjs|jsonc-parser)\/package\.json)$/;
 	const extra = files.filter(name => !expected.test(name));
 	check(extra.length === 0, `only the expected files are in the package\n  unexpected: ${extra.join(', ')}`);
 
 	// The two doors of the package: this library, and the functions of jsonc-parser. Some of the names are in one only.
 	const doors = [
-		{ name: 'ital8jsonc', file: 'index.js', call: 'm.setValue(\'{ "a": 1 /* note */ }\', ["a"], 2).text', gives: '{ "a": 2 /* note */ }', only: ['setValue', 'insertValue', 'removeValue', 'renameKey'] },
+		{ name: 'ital8jsonc', file: 'index.js', call: 'm.extend("trailingComma").setValue(\'{ "a": 1, /* note */ }\', ["a"], 2).text', gives: '{ "a": 2, /* note */ }', only: ['extend', 'setValue', 'insertValue', 'removeValue', 'renameKey'] },
 		{ name: 'ital8jsonc/jsonc-parser', file: 'main.js', call: 'm.parse(\'{ "a": [1, 2], /* note */ }\', [], { allowTrailingComma: true })', gives: { a: [1, 2] }, only: ['modify', 'visit', 'createScanner'] }
 	];
 	doors.forEach(({ name, file, call, gives, only }, i) => {
@@ -77,7 +77,8 @@ try {
 
 	const source = `
 import {
-	DroppedComment, EditedText, EditErrorCode, InsertionOptions, insertValue, JsoncEditError, JsoncSyntaxError, JSONPath, parse, removeValue, renameKey, setValue
+	DroppedComment, EditedText, EditErrorCode, extend, ExtensionName, InsertionOptions, insertValue, Jsonc, JsoncEditError, JsoncSyntaxError, JSONPath, parse,
+	removeValue, renameKey, setValue
 } from 'ital8jsonc';
 import { findNodeAtLocation, parse as parseTolerantly, ParseError, ParseErrorCode, parseTree, SyntaxKind } from 'ital8jsonc/jsonc-parser';
 
@@ -101,6 +102,17 @@ try {
 	texts.push(String(line + column), code, editCode);
 }
 
+const names: ExtensionName[] = ['trailingComma', 'unquotedKeys'];
+const jsonc: Jsonc = extend(...names);
+const { parse: parseMore } = jsonc;
+texts.push(jsonc.setValue('{ a: 1, }', ['a'], 2).text, String(parseMore('[1,]').length));
+
+// @ts-expect-error there is no such extension
+extend('endComma');
+// @ts-expect-error the names are one after the other, and not in a list
+extend(['trailingComma']);
+// @ts-expect-error parse takes only the text
+parse('{}', []);
 // @ts-expect-error there is no such option
 setValue('{}', ['a'], 1, { berfore: 'b' });
 // @ts-expect-error only one of the two
