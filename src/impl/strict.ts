@@ -65,7 +65,7 @@ function refusal(text: string, bom: number, error: ParseError, names: Extensions
 		const next = firstError([...names, name]);
 		return !next || next.offset > error.offset; // there is an error anyway, but it is another one
 	});
-	if (useful.length === 0 && last && last.offset === error.offset) {
+	if (last && last.offset === error.offset) {
 		error = last; // the same mistake has the same name, whatever the extensions are
 	}
 	const code = printParseErrorCode(error.error);

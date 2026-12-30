@@ -27,8 +27,8 @@ export interface JsoncSyntaxError extends SyntaxError {
 
 /**
  * What {@linkcode setValue}, {@linkcode insertValue}, {@linkcode removeValue} and {@linkcode renameKey} throw when they
- * refuse to do something. If the text is broken, they throw a {@linkcode JsoncSyntaxError} instead. If it is not a string,
- * {@linkcode parse} throws one of these too.
+ * refuse to do something. If the text is broken, they throw a {@linkcode JsoncSyntaxError} instead. {@linkcode parse} throws
+ * one of these if the text is not a string, and {@linkcode extend} if it does not know a name.
  */
 export interface JsoncEditError extends Error {
 	code: EditErrorCode;

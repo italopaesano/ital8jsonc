@@ -6,7 +6,7 @@
 
 import { DroppedComment, EditedText, InsertionOptions } from '../index.js';
 import { Node, Segment } from '../main.js';
-import { checkText, editError, show } from './errors.js';
+import { editError, show } from './errors.js';
 import { Box, commentsIn, countBreaks, Lines, readBox, readStyle, Slot, startsLine, Style, writeBox } from './layout.js';
 import { isIdentifier, setObjectProperty } from './parser.js';
 import { addSlots, Item, movedItem, newItem, newSlot, Place, removeSlot } from './pieces.js';
@@ -190,10 +190,9 @@ export function renameKey(names: Extensions, text: string, path: Path, newKey: s
  * @param expected Turns the value of the text into the one it must have after the change.
  */
 export function edited(names: Extensions, text: string, run: (change: Change) => string, expected: (before: Plain) => Plain): EditedText {
-	checkText(text);
+	const before: Plain = readValue(text, names);
 	const bom = bomLength(text);
 	const body = text.substring(bom);
-	const before: Plain = readValue(body, names);
 	const change = new Change(body, before, names);
 	const after = run(change);
 	if (after === body) {

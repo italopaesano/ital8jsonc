@@ -2,7 +2,7 @@
 
 0.2.0, not released yet
 =================
-The main door is now strict, and has only the functions of this library. What to change, coming from 0.1:
+The main entry point is now strict, and has only the functions of this library. What to change, coming from 0.1:
 
 | 0.1 | 0.2 |
 |---|---|
@@ -16,6 +16,8 @@ The main door is now strict, and has only the functions of this library. What to
   keys without quotes (`unquotedKeys`). It gives a copy, and changes nobody else.
 - when a text is refused only because it needs an extension, the error says which one.
 - the same mistake has the same name in the errors, whatever the extensions are.
+- in a text that starts with a byte order mark, the `offset` of an error of the functions that edit was one less than it
+  should.
 - new error code `UnknownExtension`, new types `Jsonc` and `ExtensionName`.
 
 0.1.0 2026-12-29

@@ -1,8 +1,5 @@
 # Every push to main and every pull request: build, lint, tests in both module formats,
 # then the package as people will install it.
-#
-# macOS runs on one Node version only: on a private repository its minutes cost much more
-# than the others. Once the repository is public, minutes are free and it can have all three.
 
 name: Tests
 
@@ -27,10 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24, 26]
-        include:
-          - { os: macos-latest, node: 24 }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

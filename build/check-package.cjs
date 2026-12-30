@@ -53,12 +53,12 @@ try {
 	const extra = files.filter(name => !expected.test(name));
 	check(extra.length === 0, `only the expected files are in the package\n  unexpected: ${extra.join(', ')}`);
 
-	// The two doors of the package: this library, and the functions of jsonc-parser. Some of the names are in one only.
-	const doors = [
+	// The two entry points of the package: this library, and the functions of jsonc-parser. Some of the names are in one only.
+	const entryPoints = [
 		{ name: 'ital8jsonc', file: 'index.js', call: 'm.extend("trailingComma").setValue(\'{ "a": 1, /* note */ }\', ["a"], 2).text', gives: '{ "a": 2, /* note */ }', only: ['extend', 'setValue', 'insertValue', 'removeValue', 'renameKey'] },
 		{ name: 'ital8jsonc/jsonc-parser', file: 'main.js', call: 'm.parse(\'{ "a": [1, 2], /* note */ }\', [], { allowTrailingComma: true })', gives: { a: [1, 2] }, only: ['modify', 'visit', 'createScanner'] }
 	];
-	doors.forEach(({ name, file, call, gives, only }, i) => {
+	entryPoints.forEach(({ name, file, call, gives, only }, i) => {
 		const names = 'Object.keys(m).filter(n => n !== \'default\' && n !== \'__esModule\' && n !== \'module.exports\').sort()';
 		const cjs = run(`load${i}.cjs`, `const m = require('${name}'); console.log(JSON.stringify({ file: require.resolve('${name}'), gives: ${call}, names: ${names} }));`, ['--no-experimental-require-module']);
 		const esm = run(`load${i}.mjs`, `import * as m from '${name}'; console.log(JSON.stringify({ file: import.meta.resolve('${name}'), gives: ${call}, names: ${names} }));`);
@@ -67,7 +67,7 @@ try {
 			check(JSON.stringify(loaded.gives) === JSON.stringify(gives), `${name}: ${how} works\n  result: ${JSON.stringify(loaded.gives)}`);
 		}
 		check(cjs.names.join() === esm.names.join(), `${name}: both export the same ${esm.names.length} names\n  require: ${cjs.names}\n  import:  ${esm.names}`);
-		const others = doors.filter(door => door.name !== name).flatMap(door => door.only);
+		const others = entryPoints.filter(other => other.name !== name).flatMap(other => other.only);
 		check(only.every(n => esm.names.includes(n)) && !others.some(n => esm.names.includes(n)), `${name}: its own names, and not those of the other\n  names: ${esm.names}`);
 	});
 

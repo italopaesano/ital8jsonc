@@ -32,7 +32,7 @@ What it does:
    and never read in part;
  - it [changes a text and keeps its comments](#changing-a-text), in objects and in arrays;
  - it accepts [something more](#more-than-json-with-comments), as a comma after the last value, only if you ask for it;
- - it has [all the functions of `jsonc-parser`](#the-functions-of-jsonc-parser), with the same names, in a door of their own.
+ - it has [all the functions of `jsonc-parser`](#the-functions-of-jsonc-parser), with the same names, in an entry point of their own.
 
 This project is not affiliated with Microsoft, nor endorsed by it.
 
@@ -220,7 +220,7 @@ import { modify, visit } from 'ital8jsonc/jsonc-parser';
 If you use `jsonc-parser`, this is the only thing to change. They have the fixes made after its version `4.0.0-next.2`, and
 [some more](./CHANGELOG.md); and they work with both `require` and `import` (`jsonc-parser` 4 is ESM-only).
 
-`parse` is in both doors, and it is not the same. Here it is the one of Microsoft, that goes on when there is an error: it
+`parse` is in both entry points, and it is not the same. Here it is the one of Microsoft, that goes on when there is an error: it
 gives back what it could read, and the errors are in a list that you have to remember to look at.
 
 ```js

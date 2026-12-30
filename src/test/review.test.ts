@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import { Buffer } from 'node:buffer';
 import * as process from 'node:process';
 import { suite, test } from 'node:test';
-import { JsoncEditError } from '../index.js';
+import { extend, JsoncEditError, JsoncSyntaxError } from '../index.js';
 import { applyEdits, format, getLocation, JSONPath, modify, parse as parseTolerantly, parseTree, stripComments } from '../main.js';
 import { all, insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
 import { owners, read } from './oracle.js';
@@ -474,6 +474,36 @@ suite('review: errors that a program can tell apart', () => {
 				assert.deepStrictEqual([error.code, error.name, error instanceof Error, error.message.length > 10], [code, name, true, true], String(run));
 				return true;
 			});
+		}
+	});
+
+	test('the same broken text gives the same error to everybody, and in the same place', () => {
+		const deep = '['.repeat(1001);
+		for (const text of ['{ "a": }', '{\n  "a": 1\n  "b": 2\n}', '{ "a": 1, }', '{ a: 1 }', '', deep]) {
+			for (const start of ['', '\uFEFF', '\n']) {
+				for (const jsonc of [extend(), all]) {
+					const [first, ...others] = [
+						() => jsonc.parse(start + text), () => jsonc.setValue(start + text, ['z'], 1), () => jsonc.insertValue(start + text, ['z'], 1),
+						() => jsonc.removeValue(start + text, ['z']), () => jsonc.renameKey(start + text, ['z'], 'y')
+					].map(run => {
+						try {
+							run();
+							return 'nothing';
+						} catch (error) {
+							const { name, message, code, offset, line, column } = error as JsoncSyntaxError;
+							return name === 'SyntaxError' ? { name, message, code, offset, line, column } : 'nothing';
+						}
+					});
+					for (const other of others) {
+						assert.deepStrictEqual(other, first, JSON.stringify(start + text).substring(0, 40));
+					}
+					if (typeof first === 'object' && text !== deep) {
+						const { line, column, offset } = first; // what is counted in two ways must be the same place
+						const before = (start + text).substring(0, offset).replace('\uFEFF', '').split('\n');
+						assert.deepStrictEqual([before.length, before[before.length - 1].length + 1], [line, column]);
+					}
+				}
+			}
 		}
 	});
 

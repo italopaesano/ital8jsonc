@@ -19,14 +19,14 @@ suite('README', () => {
 
 	const readme = fs.readFileSync(path.resolve('README.md'), 'utf8').replace(/\r\n/g, '\n');
 	const context = vm.createContext({ ...library });
-	const doors: Record<string, Record<string, unknown>> = { 'ital8jsonc': library, 'ital8jsonc/jsonc-parser': jsoncParser };
+	const entryPoints: Record<string, Record<string, unknown>> = { 'ital8jsonc': library, 'ital8jsonc/jsonc-parser': jsoncParser };
 
 	/** The value of the last expression, or the error, as the README writes it. */
 	function run(code: string): string {
-		for (const [, names, door] of code.matchAll(/^import \{ (.*?) \} from '(.*?)';/gm)) {
+		for (const [, names, from] of code.matchAll(/^import \{ (.*?) \} from '(.*?)';/gm)) {
 			for (const [name, alias = name] of names.split(', ').map(item => item.split(' as '))) {
-				assert.ok(doors[door] && name in doors[door], `there is no ${name} in ${door}`);
-				context[alias] = doors[door][name];
+				assert.ok(entryPoints[from] && name in entryPoints[from], `there is no ${name} in ${from}`);
+				context[alias] = entryPoints[from][name];
 			}
 		}
 		try {
