@@ -1,0 +1,5 @@
+{
+  "//": "For who does not read \"exports\" in the main package.json, as TypeScript with moduleResolution node10",
+  "main": "../lib/cjs/main.js",
+  "types": "../lib/cjs/main.d.ts"
+}

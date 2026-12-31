@@ -6,7 +6,9 @@
 
 import * as assert from 'node:assert';
 import { suite, test } from 'node:test';
-import { DroppedComment, EditedText, insertValue, JSONPath, parseStrict, removeValue, renameKey, setValue } from '../main.js';
+import { DroppedComment, EditedText } from '../index.js';
+import { JSONPath } from '../main.js';
+import { insertValue, parse, removeValue, renameKey, setValue, checkCount } from './extended.js';
 import { Random, rounds } from './random.js';
 
 // A second, much simpler implementation of the four operations, to compare with.
@@ -265,7 +267,7 @@ function setChild(container: Container, child: Child, value: unknown, path: JSON
 }
 
 function plainOf(value: Value): unknown {
-	return parseStrict(writeValue(value, '', { eol: '\n', unit: ' ', trailingComma: false, compact: false, bareKeys: false, commaFirst: false }));
+	return parse(writeValue(value, '', { eol: '\n', unit: ' ', trailingComma: false, compact: false, bareKeys: false, commaFirst: false }));
 }
 
 /** A new value next to others: on one line if the nearest of the same kind is, and is at least as deep. */
@@ -419,7 +421,7 @@ suite('keeping comments, compared with a model', () => {
 				}
 				return Object.fromEntries(entries);
 			};
-			const plain = change(parseStrict(text));
+			const plain = change(parse(text));
 			const dropped: DroppedComment[] = [];
 			setObject(document, plain, true, [], dropped);
 			compare(`setValue [] ${JSON.stringify(plain)}`, text, () => setValue(text, [], plain), document, maker.style, dropped);
@@ -509,3 +511,8 @@ suite('keeping the comments of the elements of an array', () => {
 function inMultiline(document: Container, path: JSONPath): boolean {
 	return path.length === 0 || allContainers(document).find(({ path: p }) => JSON.stringify(p) === JSON.stringify(path.slice(0, -1)))!.container.multiline;
 }
+
+suite('the extensions, in all of these', () => {
+
+	test('there was enough to compare', () => checkCount(2000));
+});

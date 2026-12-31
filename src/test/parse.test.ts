@@ -5,15 +5,20 @@
 'use strict';
 
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { suite, test } from 'node:test';
-import { getNodeValue, JsoncSyntaxError, parse, ParseError, ParseOptions, parseStrict, parseTree, printParseErrorCode } from '../main.js';
+import * as base from '../index.js';
+import { JsoncSyntaxError } from '../index.js';
+import { getNodeValue, parse as parseTolerantly, ParseError, ParseOptions, parseTree, printParseErrorCode, stripComments } from '../main.js';
+import * as extended from './extended.js';
 import { Random, rounds } from './random.js';
 
-/** What parseStrict throws for a broken text. Fails, showing the value, when it returns one. */
-function errorOf(text: string, options?: ParseOptions): JsoncSyntaxError {
+/** What parse throws for a broken text. Fails, showing the value, when it returns one. */
+function errorOf(text: string, parse = base.parse): JsoncSyntaxError {
 	let value: unknown;
 	try {
-		value = parseStrict(text, options);
+		value = parse(text);
 	} catch (error) {
 		assert.ok(error instanceof SyntaxError, `not a SyntaxError: ${error}`);
 		return error as JsoncSyntaxError;
@@ -21,17 +26,37 @@ function errorOf(text: string, options?: ParseOptions): JsoncSyntaxError {
 	throw new Error(`${JSON.stringify(text)} was accepted, as ${JSON.stringify(value)}`);
 }
 
-suite('parseStrict', () => {
+suite('parse', () => {
 
-	test('accepts comments, trailing commas and keys without quotes', () => {
-		const text = '// header\n{\n  "a": 1, // one\n  b: [true, null,], /* two */\n  $c_1: { "d": "e" },\n}\n// footer';
-		assert.deepStrictEqual(parseStrict(text), { a: 1, b: [true, null], $c_1: { d: 'e' } });
+	test('accepts JSON, and comments', () => {
+		const text = '// header\n{\n  "a": 1, // one\n  "b": [true, null], /* two */\n  "c": { "d": "e" /* three */ }\n}\n// footer';
+		assert.deepStrictEqual(base.parse(text), { a: 1, b: [true, null], c: { d: 'e' } });
+	});
+
+	test('and nothing else', () => {
+		const cases: [string, string, number][] = [
+			['{ "a": 1, }', 'PropertyNameExpected', 11],
+			['[1, 2, ]', 'ValueExpected', 8],
+			['{ a: 1 }', 'InvalidSymbol', 3],
+			['{ true: 1 }', 'PropertyNameExpected', 3],
+			['{ \'a\': 1 }', 'InvalidSymbol', 3],
+			['{ "a": 1 } # x', 'InvalidSymbol', 12],
+			['{ "a": 0xff }', 'CommaExpected', 9],
+			['{ "a": +1 }', 'InvalidSymbol', 8],
+			['{ "a": .5 }', 'InvalidSymbol', 8],
+			['{ "a": NaN }', 'ValueExpected', 8],
+			['{ "a": "x\\\ny" }', 'InvalidEscapeCharacter', 8],
+		];
+		for (const [text, code, column] of cases) {
+			const error = errorOf(text);
+			assert.deepStrictEqual([text, error.code, error.column], [text, code, column]);
+		}
 	});
 
 	test('a misspelled value is an error, not a missing property', () => {
 		const text = '{\n  "rule": {\n    "requiresAuth": tru,\n    "roles": [0]\n  }\n}';
 		// what happens to who forgets to look at the errors
-		assert.deepStrictEqual(parse(text), { rule: { roles: [0] } });
+		assert.deepStrictEqual(parseTolerantly(text), { rule: { roles: [0] } });
 
 		const error = errorOf(text);
 		assert.strictEqual(error.message, 'Value expected at line 3, column 21');
@@ -67,28 +92,32 @@ suite('parseStrict', () => {
 			['{\r  "a": 1\r  "b": 2\r}', 'CommaExpected', 3, 3],
 		];
 		for (const [text, code, line, column] of cases) {
-			const error = errorOf(text);
+			const error = errorOf(text, extended.parse); // the same, and what it accepts is not in the way
 			assert.deepStrictEqual([text, error.code, error.line, error.column], [text, code, line, column]);
 		}
 	});
 
 	test('a byte order mark is not an error, and does not move the position of one', () => {
-		assert.deepStrictEqual(parseStrict('\uFEFF{ "a": 1 }'), { a: 1 });
+		assert.deepStrictEqual(base.parse('\uFEFF{ "a": 1 }'), { a: 1 });
 		const error = errorOf('\uFEFF{ "a": }');
 		assert.deepStrictEqual([error.offset, error.line, error.column], [8, 1, 8]);
 		assert.strictEqual(errorOf('{ "a": 1 }\uFEFF').code, 'InvalidSymbol');
 	});
 
-	test('options accept less, never more', () => {
-		assert.strictEqual(errorOf('{ "a": 1, }', { allowTrailingComma: false }).code, 'PropertyNameExpected');
-		assert.strictEqual(errorOf('{ a: 1 }', { allowUnquotedKeys: false }).code, 'InvalidSymbol');
-		assert.strictEqual(errorOf('{ "a": 1 /* x */ }', { disallowComments: true }).code, 'InvalidCommentToken');
-		assert.strictEqual(parseStrict('', { allowEmptyContent: true }), undefined);
+	test('it takes only the text, and says so to who comes from another parse', () => {
+		const parse = base.parse as (...some: unknown[]) => unknown;
+		assert.throws(() => parse('{}', []), { name: 'TypeError', code: 'InvalidOptions', message: /list of errors is in "ital8jsonc\/jsonc-parser"$/ });
+		assert.throws(() => parse('{}', { allowTrailingComma: true }), { name: 'TypeError', code: 'InvalidOptions', message: /has no options/ });
+		assert.throws(() => parse('{}', (key: string, value: unknown) => value), { name: 'TypeError', code: 'InvalidOptions', message: /no function to change the values/ });
+		assert.throws(() => parse('{', []), { code: 'InvalidOptions' }); // before looking at the text
+		for (const nothing of [undefined, null]) {
+			assert.deepStrictEqual(parse('{}', nothing), {});
+		}
+		assert.deepStrictEqual(['1', '{}', '[2]'].map(base.parse), [1, {}, [2]]); // the index is not an option
 	});
 
 	test('__proto__ is a key like any other', () => {
-		for (const text of ['{ "__proto__": { "admin": true } }', '{ __proto__: { admin: true } }']) {
-			const value = parseStrict(text);
+		for (const value of [base.parse('{ "__proto__": { "admin": true } }'), extended.parse('{ __proto__: { admin: true } }')]) {
 			assert.strictEqual(value.admin, undefined);
 			assert.deepStrictEqual(Object.keys(value), ['__proto__']);
 			assert.strictEqual(Object.getPrototypeOf(value), Object.prototype);
@@ -96,11 +125,11 @@ suite('parseStrict', () => {
 	});
 
 	test('a value that is not an object', () => {
-		assert.deepStrictEqual([parseStrict('null'), parseStrict('"x"'), parseStrict('-1.5e3'), parseStrict('[]')], [null, 'x', -1500, []]);
+		assert.deepStrictEqual([base.parse('null'), base.parse('"x"'), base.parse('-1.5e3'), base.parse('[]')], [null, 'x', -1500, []]);
 	});
 });
 
-suite('parseStrict and JSON.parse', () => {
+suite('parse and JSON.parse', () => {
 
 	const source = new Random(1);
 	const random = (n: number) => source.below(n);
@@ -135,13 +164,18 @@ suite('parseStrict and JSON.parse', () => {
 	}
 
 	test('accept and refuse the same JSON, and read the same values', () => {
-		const json: ParseOptions = { disallowComments: true, allowTrailingComma: false, allowUnquotedKeys: false };
 		let accepted = 0;
 		const count = rounds(20000);
 		for (let i = 0; i < count; i++) {
 			const text = broken(value(0));
 			const expected = outcome(JSON.parse, text);
-			assert.deepStrictEqual({ text, is: outcome(t => parseStrict(t, json), text) }, { text, is: expected });
+			const is = outcome(base.parse, text);
+			if (is !== 'error' && expected === 'error' && /\/[/*]/.test(text)) {
+				// a comment: without it, there must be nothing else that JSON does not have
+				assert.deepStrictEqual({ text, is: outcome(t => JSON.parse(stripComments(t)), text) }, { text, is });
+				continue;
+			}
+			assert.deepStrictEqual({ text, is }, { text, is: expected });
 			accepted += expected === 'error' ? 0 : 1;
 		}
 		// both kinds of text are there, or the test proves nothing
@@ -149,11 +183,46 @@ suite('parseStrict and JSON.parse', () => {
 	});
 });
 
+suite('JSONTestSuite', () => {
+
+	// Texts that every JSON parser is tried with, collected by somebody else: https://github.com/nst/JSONTestSuite
+	const FOLDER = path.resolve('src/test/json-test-suite');
+	const files = fs.readdirSync(FOLDER).filter(name => name.endsWith('.json')).map(name => ({ name, text: fs.readFileSync(path.join(FOLDER, name), 'utf8') }));
+	const accepts = (parse: (text: string) => unknown, text: string) => {
+		try {
+			parse(text);
+			return true;
+		} catch (error) {
+			assert.ok(error instanceof SyntaxError, String(error));
+			return false;
+		}
+	};
+
+	test('what is valid is accepted, and what is not is refused, but for the comments', () => {
+		const wrong = files.filter(({ name, text }) => /^[yn]/.test(name) && accepts(base.parse, text) !== name.startsWith('y')).map(({ name }) => name);
+		assert.deepStrictEqual(wrong, ['n_object_trailing_comment.json', 'n_object_trailing_comment_slash_open.json', 'n_structure_object_with_comment.json']);
+		assert.deepStrictEqual([files.length, files.filter(({ name }) => /^[yn]/.test(name)).length], [318, 283]);
+	});
+
+	test('where a parser can choose, the choice is the one of JSON.parse, but for the byte order mark', () => {
+		const different = files.filter(({ name, text }) => name.startsWith('i') && accepts(base.parse, text) !== accepts(JSON.parse, text)).map(({ name }) => name);
+		assert.deepStrictEqual(different, ['i_structure_UTF-8_BOM_empty_object.json']);
+	});
+
+	test('the values are the same, and setting them again changes nothing', () => {
+		for (const { name, text } of files.filter(({ text: t }) => accepts(JSON.parse, t))) {
+			const value = JSON.parse(text);
+			assert.deepStrictEqual(base.parse(text), value, name);
+			assert.deepStrictEqual(base.setValue(text, [], value), { text, changed: false, droppedComments: [] }, name);
+		}
+	});
+});
+
 suite('allowUnquotedKeys', () => {
 
 	function read(text: string, options?: ParseOptions) {
 		const errors: ParseError[] = [];
-		return { value: parse(text, errors, options), errors: errors.map(e => printParseErrorCode(e.error)) };
+		return { value: parseTolerantly(text, errors, options), errors: errors.map(e => printParseErrorCode(e.error)) };
 	}
 
 	test('is off by default', () => {

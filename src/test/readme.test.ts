@@ -9,7 +9,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { suite, test } from 'node:test';
 import * as vm from 'node:vm';
-import * as library from '../main.js';
+import * as library from '../index.js';
+import * as jsoncParser from '../main.js';
+import { extensions } from '../extensions/index.js';
 
 // Runs the examples of the README, and compares what they give with what is written in the comments below them.
 
@@ -17,9 +19,16 @@ suite('README', () => {
 
 	const readme = fs.readFileSync(path.resolve('README.md'), 'utf8').replace(/\r\n/g, '\n');
 	const context = vm.createContext({ ...library });
+	const entryPoints: Record<string, Record<string, unknown>> = { 'ital8jsonc': library, 'ital8jsonc/jsonc-parser': jsoncParser };
 
 	/** The value of the last expression, or the error, as the README writes it. */
 	function run(code: string): string {
+		for (const [, names, from] of code.matchAll(/^import \{ (.*?) \} from '(.*?)';/gm)) {
+			for (const [name, alias = name] of names.split(', ').map(item => item.split(' as '))) {
+				assert.ok(entryPoints[from] && name in entryPoints[from], `there is no ${name} in ${from}`);
+				context[alias] = entryPoints[from][name];
+			}
+		}
 		try {
 			// `var` instead of `const`, so that an example can use the names of the ones before it, or change them
 			const value = vm.runInContext(code.replace(/^import .*$/gm, '').replace(/^const /gm, 'var '), context);
@@ -74,11 +83,16 @@ suite('README', () => {
 	});
 
 	test('the errors in the table are those that exist', () => {
-		const source = fs.readFileSync(path.resolve('src/main.ts'), 'utf8');
+		const source = fs.readFileSync(path.resolve('src/index.ts'), 'utf8');
 		const [, type] = /export type EditErrorCode = ([^;]*);/.exec(source)!;
 		const codes = [...type.matchAll(/'(\w+)'/g)].map(([, code]) => code);
 		const table = [...readme.matchAll(/^\| `(\w+)` \| `\w*Error` \|/gm)].map(([, code]) => code);
 		assert.deepStrictEqual([...table, 'InternalError'], codes);
+	});
+
+	test('the extensions in the table are those that exist', () => {
+		const table = [...readme.matchAll(/^\| `(\w+)` \| [^`|]*: `/gm)].map(([, name]) => name);
+		assert.deepStrictEqual(table, Object.keys(extensions));
 	});
 
 	test('the types it shows are those that exist', () => {
@@ -95,8 +109,8 @@ suite('README', () => {
 	});
 
 	test('the functions it names exist', () => {
-		for (const [, name] of readme.split('\nAPI\n---')[0].matchAll(/`(\w+)\(/g)) {
-			assert.strictEqual(typeof (library as Record<string, unknown>)[name], 'function', name);
+		for (const [, name] of readme.split('\nAPI of ')[0].matchAll(/`(\w+)\(/g)) {
+			assert.strictEqual(typeof ({ ...jsoncParser, ...library } as Record<string, unknown>)[name], 'function', name);
 		}
 	});
 });

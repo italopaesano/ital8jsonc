@@ -8,7 +8,8 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { suite, test } from 'node:test';
-import { EditedText, insertValue, parseStrict, removeValue, renameKey, setValue } from '../main.js';
+import { EditedText } from '../index.js';
+import { insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
 
 // What a program really does to its configuration files: the start of ital8cms, its migrations, its admin panel. For each
 // one the expected result is written by hand, as the lines that go away and those that come.
@@ -74,7 +75,7 @@ suite('what ital8cms does to its files', () => {
 		for (const [where, value] of [[['custom', 'newFeature'], { enabled: false, paths: [] }], [['custom', 'organization', 'vatNumber'], '']] as [string[], unknown][]) {
 			after = insertValue(after, where, value).text;
 		}
-		const value = parseStrict(after);
+		const value = parse(after);
 		assert.deepStrictEqual([value.custom.siteName, value.custom.newFeature, value.custom.organization.vatNumber], ['Mine', { enabled: false, paths: [] }, '']);
 		changes(text, { text: after, changed: true, droppedComments: [] }, [
 			'    "siteName": "",                     // Nome del sito (es. "Azienda XYZ")',
@@ -97,13 +98,13 @@ suite('what ital8cms does to its files', () => {
 		assert.match(first, /"redirects": \[\n {4}\{\n {6}"from": "\/a",\n {6}"to": "\/b",\n {4}\},\n {4}\/\/ Esempio: redirect esatto\n/);
 		const second = changes(first, insertValue(first, ['redirects', -1], { from: '/c', to: '/d' }), [],
 			['    {', '      "from": "/c",', '      "to": "/d",', '    },']);
-		assert.deepStrictEqual(parseStrict(second).redirects, [{ from: '/a', to: '/b' }, { from: '/c', to: '/d' }]);
+		assert.deepStrictEqual(parse(second).redirects, [{ from: '/a', to: '/b' }, { from: '/c', to: '/d' }]);
 		assert.strictEqual(removeValue(removeValue(second, ['redirects', 0]).text, ['redirects', 0]).text, text);
 	});
 
 	test('the panel turns a rule on, in a file without quotes: found by name, changed in its place', () => {
 		const text = open('sentinelRules.json5');
-		const index = parseStrict(text).rules.findIndex((rule: any) => rule.name === 'canary-token-used');
+		const index = parse(text).rules.findIndex((rule: any) => rule.name === 'canary-token-used');
 		const { text: after } = setValue(text, ['rules', index, 'action'], 'block');
 		const at = after.indexOf('"block"', after.indexOf('name: "canary-token-used"'));
 		assert.strictEqual(after, text.substring(0, at) + '"monitor"'.replace('monitor', 'block') + text.substring(at + '"monitor"'.length));
@@ -112,7 +113,7 @@ suite('what ital8cms does to its files', () => {
 
 	test('a migration adds a rule between two others, written as they are', () => {
 		const text = open('sentinelRules.json5');
-		const index = parseStrict(text).rules.findIndex((rule: any) => rule.name === 'canary-token-used');
+		const index = parse(text).rules.findIndex((rule: any) => rule.name === 'canary-token-used');
 		const rule = { name: 'new-rule', enabled: true, match: { path: '/x', 'status-code': 404 } };
 		const after = changes(text, insertValue(text, ['rules', index], rule), [], [
 			'    {',
@@ -130,7 +131,7 @@ suite('what ital8cms does to its files', () => {
 
 	test('the panel saves the whole form: only the fields that are different change', () => {
 		const text = open('rateLimiter.json5');
-		const form = parseStrict(text);
+		const form = parse(text);
 		const numbers = Object.keys(form.custom).filter(key => typeof form.custom[key] === 'number');
 		form.custom[numbers[0]] += 1;
 		const { gone, come } = lines(text, setValue(text, [], JSON.parse(JSON.stringify(form))).text);
@@ -141,17 +142,17 @@ suite('what ital8cms does to its files', () => {
 	test('the panel saves the form without having changed anything', () => {
 		for (const name of fs.readdirSync(path.resolve('src/test/files/ital8cms'))) {
 			const text = open(name);
-			assert.strictEqual(setValue(text, [], JSON.parse(JSON.stringify(parseStrict(text)))).text, text, name);
+			assert.strictEqual(setValue(text, [], JSON.parse(JSON.stringify(parse(text)))).text, text, name);
 		}
 	});
 
 	test('items of a menu change place: each one takes its comment along', () => {
 		const text = open('navbar.json5');
-		const left: any[] = parseStrict(text).sections.left;
+		const left: any[] = parse(text).sections.left;
 		const order = [...left.slice(1), left[0]]; // the first becomes the last
 		const { text: after, droppedComments } = setValue(text, ['sections', 'left'], order);
 		assert.deepStrictEqual(droppedComments, []);
-		assert.deepStrictEqual(parseStrict(after).sections.left, order);
+		assert.deepStrictEqual(parse(after).sections.left, order);
 		const comments = (t: string) => t.split('\n').filter(line => line.trim().startsWith('//')).sort();
 		assert.deepStrictEqual(comments(after), comments(text));
 		assert.match(after, /"left": \[\n {6}\/\/ Visible only when NOT authenticated\n/);
@@ -160,7 +161,7 @@ suite('what ital8cms does to its files', () => {
 
 	test('a role is given to an item, and taken away', () => {
 		const text = open('navbar.json5');
-		const left: any[] = parseStrict(text).sections.left;
+		const left: any[] = parse(text).sections.left;
 		const index = left.findIndex(item => Array.isArray(item.allowedRoles));
 		const where = ['sections', 'left', index, 'allowedRoles'];
 		const roles: number[] = left[index].allowedRoles;
@@ -175,7 +176,7 @@ suite('what ital8cms does to its files', () => {
 		const text = open('ital8Config.json5');
 		const broken = text.replace('"enabled": false,                         // true = abilita HTTPS', '"enabled": fasle,                         // true = abilita HTTPS');
 		const line = text.substring(0, text.indexOf('// true = abilita HTTPS')).split('\n').length;
-		for (const run of [() => parseStrict(broken), () => setValue(broken, ['httpPort'], 1), () => removeValue(broken, ['https'])]) {
+		for (const run of [() => parse(broken), () => setValue(broken, ['httpPort'], 1), () => removeValue(broken, ['https'])]) {
 			assert.throws(run, { name: 'SyntaxError', message: `Value expected at line ${line}, column 16`, line, column: 16 });
 		}
 	});

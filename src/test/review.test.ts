@@ -8,9 +8,9 @@ import * as assert from 'node:assert';
 import { Buffer } from 'node:buffer';
 import * as process from 'node:process';
 import { suite, test } from 'node:test';
-import {
-	applyEdits, format, getLocation, insertValue, JsoncEditError, JSONPath, modify, parse, ParseOptions, parseStrict, parseTree, removeValue, renameKey, setValue, stripComments
-} from '../main.js';
+import { extend, JsoncEditError, JsoncSyntaxError } from '../index.js';
+import { applyEdits, format, getLocation, JSONPath, modify, parse as parseTolerantly, parseTree, stripComments } from '../main.js';
+import { all, insertValue, parse, removeValue, renameKey, setValue } from './extended.js';
 import { owners, read } from './oracle.js';
 import { Random, rounds } from './random.js';
 
@@ -201,6 +201,9 @@ suite('review: repeated values in an array', () => {
 
 suite('review: many changes at a time, and texts made on purpose', () => {
 
+	// One set of functions, and not four of them compared: here the time matters.
+	const { parse, setValue, insertValue, removeValue } = all;
+
 	// How the values are separated. On one line, each one is far from the start of its line.
 	const layouts: [string, string, string, string][] = [
 		['on many lines', '\n  ', ',\n  ', '\n'],
@@ -216,8 +219,8 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 			const list = wrap('[', many(count, i => `"item ${i}" /* ${i} */`, separator), ']');
 			const object = wrap('{', many(count, i => `"key ${i}": ${i} /* ${i} */`, separator), '}');
 			const nested = wrap('[', many(count, i => `{ "a": ${i}, "b": [1, ${i}] }`, separator), ']');
-			const items: string[] = parseStrict(list);
-			const pairs: [string, number][] = Object.entries(parseStrict(object));
+			const items: string[] = parse(list);
+			const pairs: [string, number][] = Object.entries(parse(object));
 			const cases: [string, string, unknown][] = [
 				['a list is emptied', list, []],
 				['an object is emptied', object, {}],
@@ -235,7 +238,7 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 				['two values that repeat, in another order', wrap('[', many(count, i => String(i % 2), separator), ']'), Array.from({ length: count + 1 }, (_, i) => (i >> 1) % 2)]
 			];
 			for (const [name, text, value] of cases) {
-				quickly(`${name}, ${layout}`, () => assert.deepStrictEqual(parseStrict(setValue(text, [], value).text), value));
+				quickly(`${name}, ${layout}`, () => assert.deepStrictEqual(parse(setValue(text, [], value).text), value));
 			}
 		}
 	});
@@ -252,11 +255,11 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 
 	test('objects inside a long list', () => {
 		const text = `{\n  "rules": [\n${many(5000, i => `    // rule ${i}\n    { "from": "/${i}", "to": "/new/${i}", "on": [true, false] }`, ',\n')}\n  ]\n}`;
-		const value = parseStrict(text);
+		const value = parse(text);
 		value.rules.forEach((rule: any) => { rule.on[1] = true; rule.type = 301; delete rule.to; });
 		quickly('three changes for each of 5000', () => {
 			const result = setValue(text, [], value);
-			assert.deepStrictEqual(parseStrict(result.text), value);
+			assert.deepStrictEqual(parse(result.text), value);
 			assert.strictEqual(owners(result.text).length, 5000);
 		});
 	});
@@ -283,7 +286,7 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 					['modify', () => applyEdits(text, modify(text, ['a'], undefined, FORMATTING)), { b: [1, 2], c: {} }]
 				];
 				for (const [what, act, expected] of cases) {
-					quickly(`${what} with ${where}`, () => assert.deepStrictEqual(parseStrict(act()), expected), 2000);
+					quickly(`${what} with ${where}`, () => assert.deepStrictEqual(parse(act()), expected), 2000);
 				}
 			}
 		}
@@ -316,7 +319,7 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 						}
 						getLocation(text, text.length - 1);
 						stripComments(text);
-						parse(text, [], { allowUnquotedKeys: true });
+						parseTolerantly(text, [], { allowUnquotedKeys: true });
 					}, 1000);
 				}
 			}
@@ -329,7 +332,7 @@ suite('review: many changes at a time, and texts made on purpose', () => {
 		quickly('setValue', () => assert.strictEqual(setValue(numbers, [5], 2).text.length, numbers.length));
 		quickly('removeValue', () => assert.strictEqual(removeValue(numbers, [5]).text.length, numbers.length - 2));
 		quickly('modify', () => assert.strictEqual(modify(numbers, [-1], 2, {}).length, 1));
-		quickly('a new value', () => assert.strictEqual(parseStrict(setValue('{}', ['a'], parseStrict(numbers)).text).a.length, 200_000));
+		quickly('a new value', () => assert.strictEqual(parse(setValue('{}', ['a'], parse(numbers)).text).a.length, 200_000));
 		quickly('comments that are dropped', () => assert.strictEqual(setValue(`{"a": [${'/**/'.repeat(200_000)}1]}`, ['a'], 1).droppedComments.length, 200_000));
 	});
 });
@@ -345,7 +348,7 @@ suite('review: numbers that JavaScript cannot hold', () => {
 
 	test('it stays as it is written, as long as nobody changes it', () => {
 		const text = '{ "big": 1e999, "small": -1e999, "list": [1e999, 2], "long": 12345678901234567890, "n": 1 }';
-		assert.strictEqual(setValue(text, [], { ...parseStrict(text), n: 2 }).text, text.replace('"n": 1', '"n": 2'));
+		assert.strictEqual(setValue(text, [], { ...parse(text), n: 2 }).text, text.replace('"n": 1', '"n": 2'));
 		assert.strictEqual(setValue(text, ['big'], Infinity).changed, false);
 		assert.strictEqual(setValue(text, ['list'], [Infinity, 3]).text, text.replace('2]', '3]'));
 		assert.strictEqual(removeValue(text, ['small']).text, text.replace(' "small": -1e999,', ''));
@@ -426,12 +429,12 @@ suite('review: commas at the start of the line', () => {
 suite('review: errors that a program can tell apart', () => {
 
 	const cases: [string, string, () => unknown][] = [
-		['InvalidText', 'TypeError', () => parseStrict(Buffer.from('{}') as any)],
+		['InvalidText', 'TypeError', () => parse(Buffer.from('{}') as any)],
 		['InvalidText', 'TypeError', () => setValue(Buffer.from('{}') as any, ['a'], 1)],
 		['InvalidText', 'TypeError', () => insertValue(undefined as any, ['a'], 1)],
 		['InvalidText', 'TypeError', () => removeValue(null as any, ['a'])],
 		['InvalidText', 'TypeError', () => renameKey({} as any, ['a'], 'b')],
-		['InvalidText', 'TypeError', () => parseStrict(Object.create(null))],
+		['InvalidText', 'TypeError', () => parse(Object.create(null))],
 		['InvalidPath', 'TypeError', () => setValue('{}', 'a' as any, 1)],
 		['InvalidPath', 'TypeError', () => setValue('[1]', [-1], 1)],
 		['InvalidPath', 'TypeError', () => removeValue('{}', [])],
@@ -444,6 +447,7 @@ suite('review: errors that a program can tell apart', () => {
 		['InvalidOptions', 'TypeError', () => insertValue('[1]', [0], 1, { after: 'a' })],
 		['InvalidOptions', 'TypeError', () => setValue('{"a":1}', ['b'], 1, { berfore: 'a' } as any)],
 		['InvalidOptions', 'TypeError', () => insertValue('{"a":1}', ['b'], 1, { after: 0 } as any)],
+		['InvalidOptions', 'TypeError', () => (parse as any)('{}', [])],
 		['PathNotFound', 'Error', () => insertValue('{}', ['a', 'b'], 1)],
 		['PathNotFound', 'Error', () => setValue('{}', ['a'], 1, { after: 'z' })],
 		['NotAContainer', 'Error', () => setValue('{"a":1}', ['a', 'b'], 1)],
@@ -473,9 +477,39 @@ suite('review: errors that a program can tell apart', () => {
 		}
 	});
 
+	test('the same broken text gives the same error to everybody, and in the same place', () => {
+		const deep = '['.repeat(1001);
+		for (const text of ['{ "a": }', '{\n  "a": 1\n  "b": 2\n}', '{ "a": 1, }', '{ a: 1 }', '', deep]) {
+			for (const start of ['', '\uFEFF', '\n']) {
+				for (const jsonc of [extend(), all]) {
+					const [first, ...others] = [
+						() => jsonc.parse(start + text), () => jsonc.setValue(start + text, ['z'], 1), () => jsonc.insertValue(start + text, ['z'], 1),
+						() => jsonc.removeValue(start + text, ['z']), () => jsonc.renameKey(start + text, ['z'], 'y')
+					].map(run => {
+						try {
+							run();
+							return 'nothing';
+						} catch (error) {
+							const { name, message, code, offset, line, column } = error as JsoncSyntaxError;
+							return name === 'SyntaxError' ? { name, message, code, offset, line, column } : 'nothing';
+						}
+					});
+					for (const other of others) {
+						assert.deepStrictEqual(other, first, JSON.stringify(start + text).substring(0, 40));
+					}
+					if (typeof first === 'object' && text !== deep) {
+						const { line, column, offset } = first; // what is counted in two ways must be the same place
+						const before = (start + text).substring(0, offset).replace('\uFEFF', '').split('\n');
+						assert.deepStrictEqual([before.length, before[before.length - 1].length + 1], [line, column]);
+					}
+				}
+			}
+		}
+	});
+
 	test('bytes instead of a text: it says what to do', () => {
-		assert.throws(() => parseStrict(Buffer.from('{}') as any), { message: 'The text must be a string, not Buffer: a file must be read with its encoding, "utf8"' });
-		assert.throws(() => parseStrict(undefined as any), { message: 'The text must be a string, not undefined' });
+		assert.throws(() => parse(Buffer.from('{}') as any), { message: 'The text must be a string, not Buffer: a file must be read with its encoding, "utf8"' });
+		assert.throws(() => parse(undefined as any), { message: 'The text must be a string, not undefined' });
 		assert.throws(() => setValue(5 as any, ['a'], 1), { message: 'The text must be a string, not 5' });
 	});
 
@@ -507,24 +541,24 @@ suite('review: how deep a text can be', () => {
 
 	test('a thousand levels are read and changed, one more is refused by name', () => {
 		for (const [text, segment] of [[arrays(1000), 0], [objects(1000), 'a']] as [string, string | number][]) {
-			assert.ok(parseStrict(text));
+			assert.ok(parse(text));
 			const where = path(999, segment);
 			const added = setValue(text, [...where, segment], 1).text;
 			assert.strictEqual(removeValue(added, [...where, segment]).text, text);
-			const value = parseStrict(added);
+			const value = parse(added);
 			assert.strictEqual(setValue(text, [], value).text, added);              // the whole document, down to the last level
 			assert.throws(() => setValue(text, [...where, segment], []), { code: 'InvalidValue', message: /more than 1000 levels/ });
 		}
 		for (const text of [arrays(1001), objects(1001), '{"x": 1, "y": ' + arrays(1000) + '}', '['.repeat(1_000_000), '[{"a":'.repeat(100_000)]) {
-			for (const run of [() => parseStrict(text), () => setValue(text, ['a'], 1), () => removeValue(text, [0])]) {
+			for (const run of [() => parse(text), () => setValue(text, ['a'], 1), () => removeValue(text, [0])]) {
 				assert.throws(run, { name: 'SyntaxError', code: 'TooDeep', message: /^More than 1000 levels, one inside the other, at line 1, column \d+$/ });
 			}
 		}
 	});
 
 	test('many brackets are not many levels', () => {
-		assert.strictEqual(parseStrict(`[${many(5000, () => '[]')}]`).length, 5000);
-		assert.strictEqual(parseStrict(`["${'['.repeat(5000)}" /* ${'{'.repeat(5000)} */]`)[0].length, 5000);
+		assert.strictEqual(parse(`[${many(5000, () => '[]')}]`).length, 5000);
+		assert.strictEqual(parse(`["${'['.repeat(5000)}" /* ${'{'.repeat(5000)} */]`)[0].length, 5000);
 	});
 
 	test('values and paths too', () => {
@@ -545,7 +579,7 @@ suite('review: keys without quotes, in all the functions', () => {
 	const bare = quoted.replace(/"(port|list|id|true|null)"/g, '$1');
 
 	test('modify, format and getLocation see the same text, with quotes and without', () => {
-		assert.deepStrictEqual(parseStrict(bare), JSON.parse(quoted));
+		assert.deepStrictEqual(parse(bare), JSON.parse(quoted));
 		const spell = (text: string) => text.replace(/"(port|list|id|true|null)"(?=:)/g, '$1');
 		const paths: [JSONPath, unknown][] = [[['port'], 2], [['port'], undefined], [['new'], 1], [['list', 0], undefined], [['list', -1], 3], [['list', 1, 'id'], 5],
 			[['list', 1, 'x'], 5], [['true', 'null'], undefined], [['true'], undefined], [['a-b'], undefined], [['nothing', 'here'], undefined]];
@@ -553,7 +587,7 @@ suite('review: keys without quotes, in all the functions', () => {
 			for (const [path, value] of paths) {
 				const [a, b] = [quoted, bare].map(text => applyEdits(text, modify(text, path, value, options)));
 				assert.strictEqual(b, spell(a), JSON.stringify([path, value]));
-				assert.ok(parseStrict(b));
+				assert.ok(parse(b));
 			}
 		}
 		for (const options of [{ tabSize: 2, insertSpaces: true }, { tabSize: 4, insertSpaces: false, keepLines: true }]) {
@@ -578,8 +612,8 @@ suite('review: keys without quotes, in all the functions', () => {
 	});
 
 	test('parse, parseTree and visit still need to be told', () => {
-		assert.deepStrictEqual(parse('{ a: 1 }'), {});
-		assert.deepStrictEqual(parse('{ a: 1 }', [], { allowUnquotedKeys: true }), { a: 1 });
+		assert.deepStrictEqual(parseTolerantly('{ a: 1 }'), {});
+		assert.deepStrictEqual(parseTolerantly('{ a: 1 }', [], { allowUnquotedKeys: true }), { a: 1 });
 		assert.deepStrictEqual(parseTree('{ a: 1 }')!.children, []);
 	});
 
@@ -623,13 +657,8 @@ suite('review: what disappears is declared', () => {
 suite('review: the smaller ones', () => {
 
 	test('an option that is undefined is as if it was not there', () => {
-		const names: (keyof ParseOptions)[] = ['allowTrailingComma', 'allowUnquotedKeys', 'disallowComments', 'allowEmptyContent'];
-		for (const name of names) {
-			assert.deepStrictEqual(parseStrict('{ a: 1, /* x */ }', { [name]: undefined }), { a: 1 });
-		}
-		assert.throws(() => parseStrict('', { allowEmptyContent: undefined }), { code: 'ValueExpected' });
-		assert.throws(() => parseStrict('{"a":1,}', { allowTrailingComma: false, allowUnquotedKeys: undefined }), SyntaxError);
 		assert.strictEqual(setValue('{"a":1}', ['b'], 2, { before: undefined }).text, '{"a":1,"b":2}');
+		assert.strictEqual(setValue('{"a":1}', ['b'], 2, { before: 'a', after: undefined }).text, '{"b":2,"a":1}');
 	});
 
 	test('no line gets blanks at its end', () => {
