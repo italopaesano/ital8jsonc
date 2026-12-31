@@ -1,6 +1,6 @@
 # ital8jsonc
 
-0.2.0, not released yet
+0.2.0 2027-01-01
 =================
 The main entry point is now strict, and has only the functions of this library. What to change, coming from 0.1:
 

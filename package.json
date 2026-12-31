@@ -1,6 +1,6 @@
 {
   "name": "ital8jsonc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read and edit JSON with comments. A fork of Microsoft's jsonc-parser.",
   "type": "module",
   "main": "./lib/cjs/index.js",
